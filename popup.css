@@ -13,6 +13,17 @@ header {
   align-items: center;
   margin-bottom: 10px;
 }
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.brand-logo {
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  flex-shrink: 0;
+}
 h1 { margin: 0; font-size: 14px; font-weight: 700; color: #f8fafc; }
 .sub { margin: 2px 0 0; font-size: 11px; color: #94a3b8; }
 
