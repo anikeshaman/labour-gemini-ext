@@ -1,0 +1,637 @@
+(() => {
+    'use strict';
+
+    if (window.__GEMINI_AUTO_EXT_LOADED__) return;
+    window.__GEMINI_AUTO_EXT_LOADED__ = true;
+
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+    let keepAliveTimer = null;
+    let cancelRequested = false;
+    const setKeepAlive = (on) => {
+        if (on && !keepAliveTimer) {
+            keepAliveTimer = setInterval(() => {
+                chrome.runtime.sendMessage({ type: 'KEEPALIVE' }).catch(() => {});
+            }, 15000);
+        } else if (!on && keepAliveTimer) {
+            clearInterval(keepAliveTimer);
+            keepAliveTimer = null;
+        }
+    };
+
+    const waitForPreview = async (timeoutMs = 5000) => {
+        const end = Date.now() + timeoutMs;
+        while (Date.now() < end) {
+            if (hasAttachmentPreview()) return true;
+            await sleep(250);
+        }
+        return false;
+    };
+
+    // In-memory video chunk reassembly & verified cache (keyed by videoUrl + sessionKey)
+    const activeTransfers = new Map();
+    let cachedVideo = null; // { videoUrl, sessionKey, filename, file }
+
+    const clearTransferEntry = (entry) => {
+        if (entry && Array.isArray(entry.chunks)) {
+            entry.chunks.length = 0;
+        }
+    };
+
+    const clearAllTransfers = () => {
+        for (const entry of activeTransfers.values()) {
+            clearTransferEntry(entry);
+        }
+        activeTransfers.clear();
+    };
+
+    const base64ToUint8 = (b64) => {
+        const bin = atob(b64);
+        const len = bin.length;
+        const out = new Uint8Array(len);
+        for (let i = 0; i < len; i++) out[i] = bin.charCodeAt(i);
+        return out;
+    };
+
+    const getResponseNodes = () =>
+        Array.from(document.querySelectorAll('model-response, [data-message-author-role="model"]'));
+
+    const getComposer = () =>
+        document.querySelector('input-area-v2') ||
+        document.querySelector('rich-textarea')?.closest('form') ||
+        document.querySelector('.input-area-container') ||
+        document.querySelector('.input-area') ||
+        document.body;
+
+    const hasAttachmentPreview = () => {
+        const composer = getComposer();
+        return Boolean(
+            composer.querySelector(
+                'uploader-file-preview, file-preview, video, img[src^="blob:"], img[src^="data:"], [class*="file-preview"], [class*="attachment"], mat-chip'
+            )
+        );
+    };
+
+    const findVisibleButton = (selectors) => {
+        for (const sel of selectors) {
+            const list = Array.from(document.querySelectorAll(sel));
+            const visible = list.find((el) => el.offsetParent !== null && !el.disabled);
+            if (visible) return visible;
+        }
+        return null;
+    };
+
+    const attachFileObject = async (file) => {
+        const dt = new DataTransfer();
+        dt.items.add(file);
+
+        // Method 1: Existing <input type="file">
+        const tryInputs = () => {
+            const inputs = Array.from(document.querySelectorAll('input[type="file"]'));
+            if (!inputs.length) return false;
+            // Prefer input accepting video/* or */*
+            const inp =
+                inputs.find((i) => /video|\*\/\*/i.test(i.accept || '')) ||
+                inputs[0];
+            inp.files = dt.files;
+            inp.dispatchEvent(new Event('input', { bubbles: true }));
+            inp.dispatchEvent(new Event('change', { bubbles: true }));
+            return true;
+        };
+
+        if (tryInputs()) {
+            if (await waitForPreview(5000)) return { ok: true, method: 'input[type=file]' };
+        }
+
+        // Method 2: Click "+" / Upload menu to make Gemini mount <input type="file">
+        const uploadBtn = findVisibleButton([
+            'button[aria-label*="upload" i]',
+            'button[aria-label*="add files" i]',
+            'button[aria-label*="attach" i]',
+            'button[mattooltip*="upload" i]',
+            'button.upload-card-button',
+        ]);
+        if (uploadBtn) {
+            uploadBtn.click();
+            await sleep(700);
+            const attached = tryInputs();
+            // Close menu overlay
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+            if (attached) {
+                if (await waitForPreview(5000)) return { ok: true, method: 'menu+input' };
+            }
+        }
+
+        // Method 3: Drag-and-drop event directly on Gemini composer dropzone
+        const composer = getComposer();
+        const dropTargets = [
+            document.querySelector('rich-textarea div[contenteditable="true"]'),
+            document.querySelector('.ql-editor'),
+            composer,
+        ].filter(Boolean);
+
+        for (const target of dropTargets) {
+            const dtDrop = new DataTransfer();
+            dtDrop.items.add(file);
+            for (const evtName of ['dragenter', 'dragover', 'drop']) {
+                const ev = new DragEvent(evtName, {
+                    bubbles: true,
+                    cancelable: true,
+                    dataTransfer: dtDrop,
+                });
+                target.dispatchEvent(ev);
+            }
+            if (await waitForPreview(5000)) return { ok: true, method: 'drag-drop' };
+        }
+
+        return { ok: false, error: 'Gemini me video attach nahi ho saka (preview appear nahi hua).' };
+    };
+
+    const waitForUploadReady = async (timeoutMs = 240000) => {
+        const start = Date.now();
+        let sawAttachment = false;
+        await sleep(1200);
+
+        while (Date.now() - start < timeoutMs) {
+            if (cancelRequested) {
+                return { ok: false, canceled: true, error: 'Paused/Stopped during upload.' };
+            }
+            const composer = getComposer();
+            const attached = hasAttachmentPreview();
+            if (attached) sawAttachment = true;
+
+            const hasSpinner = Boolean(
+                composer.querySelector(
+                    'mat-progress-spinner, mat-spinner, [role="progressbar"], [aria-busy="true"], [class*="spinner"], [class*="uploading"], [class*="loading"]'
+                )
+            );
+            const sendBtn =
+                composer.querySelector('button[aria-label*="send" i], button[aria-label*="submit" i], button.send-button') ||
+                document.querySelector('button[aria-label*="send" i], button.send-button');
+            const sendReady = Boolean(
+                sendBtn && !sendBtn.disabled && sendBtn.getAttribute('aria-disabled') !== 'true'
+            );
+
+            if (sawAttachment && !hasSpinner && sendReady) {
+                return { ok: true };
+            }
+            await sleep(900);
+        }
+        return { ok: false, error: 'Gemini video upload timeout ho gaya.' };
+    };
+
+    const fillPrompt = async (text) => {
+        const editor =
+            document.querySelector('rich-textarea div[contenteditable="true"]') ||
+            document.querySelector('div.ql-editor[contenteditable="true"]') ||
+            document.querySelector('div[role="textbox"][contenteditable="true"]');
+
+        if (!editor) return { ok: false, error: 'Gemini prompt box nahi mila.' };
+
+        editor.focus();
+        await sleep(200);
+
+        // Select all + clear existing draft text
+        try {
+            const sel = window.getSelection();
+            const range = document.createRange();
+            range.selectNodeContents(editor);
+            sel.removeAllRanges();
+            sel.addRange(range);
+            document.execCommand('delete', false);
+        } catch (_) {}
+        await sleep(100);
+
+        // Synthetic paste preserves newlines cleanly without triggering Enter-to-send
+        let inserted = false;
+        try {
+            const dt = new DataTransfer();
+            dt.setData('text/plain', text);
+            const pasteEvt = new ClipboardEvent('paste', {
+                clipboardData: dt,
+                bubbles: true,
+                cancelable: true,
+            });
+            editor.dispatchEvent(pasteEvt);
+            await sleep(250);
+            inserted = (editor.innerText || '').trim().length > 0;
+        } catch (_) {}
+
+        if (!inserted) {
+            try {
+                inserted = document.execCommand('insertText', false, text);
+                editor.dispatchEvent(new Event('input', { bubbles: true }));
+                await sleep(250);
+            } catch (_) {}
+        }
+
+        if (!inserted && (editor.innerText || '').trim().length === 0) {
+            return { ok: false, error: 'Prompt box me text insert nahi ho saka.' };
+        }
+        return { ok: true };
+    };
+
+    const pickBestTableHtml = (container) => {
+        const tables = Array.from(container.querySelectorAll('table'));
+        if (!tables.length) return '';
+        if (tables.length === 1) return tables[0].outerHTML;
+
+        let best = tables[0];
+        let bestScore = -1;
+        for (const t of tables) {
+            const firstRow = t.querySelector('tr');
+            const headerTxt = (firstRow ? firstRow.textContent : '').toLowerCase();
+            const cols = firstRow ? firstRow.querySelectorAll('th, td').length : 0;
+            const rows = t.querySelectorAll('tr').length;
+            let score = rows;
+            if (/clip/.test(headerTxt)) score += 20;
+            if (/time/.test(headerTxt)) score += 10;
+            if (/desc|caption/.test(headerTxt)) score += 10;
+            if (/\bhand\b/.test(headerTxt)) score += 10;
+            if (/action|status|result|decision/.test(headerTxt)) score += 10;
+            if (cols >= 5) score += 8;
+            if (score > bestScore) {
+                bestScore = score;
+                best = t;
+            }
+        }
+        return best.outerHTML;
+    };
+
+    const waitForNewResponse = async (prevCount, timeoutMs = 240000, allowRetrySend = false, tryClickSend = null) => {
+        const start = Date.now();
+        let sawNew = false;
+        let retriedSend = false;
+        let lastText = '';
+        let stableSince = 0;
+
+        while (Date.now() - start < timeoutMs) {
+            if (cancelRequested) {
+                return { ok: false, canceled: true, error: 'Paused/Stopped while waiting for Gemini.' };
+            }
+            const responses = getResponseNodes();
+            if (responses.length > prevCount) sawNew = true;
+
+            const stopBtn = document.querySelector(
+                'button[aria-label*="stop" i], button[mattooltip*="stop" i]'
+            );
+            const isGenerating = Boolean(stopBtn && stopBtn.offsetParent !== null);
+
+            // Retry send once after 8s if prompt is still sitting unsent
+            if (allowRetrySend && tryClickSend && !sawNew && !isGenerating && !retriedSend && Date.now() - start > 8000) {
+                const editor =
+                    document.querySelector('rich-textarea div[contenteditable="true"]') ||
+                    document.querySelector('div.ql-editor[contenteditable="true"]');
+                if (editor && (editor.innerText || '').trim().length > 0) {
+                    tryClickSend();
+                    retriedSend = true;
+                }
+            }
+
+            if (sawNew && responses.length > 0) {
+                const last = responses[responses.length - 1];
+                const text = (last.innerText || '').trim();
+                const tableHtml = pickBestTableHtml(last);
+
+                if (text) {
+                    if (text !== lastText) {
+                        lastText = text;
+                        stableSince = Date.now();
+                    } else if (!isGenerating && stableSince > 0 && Date.now() - stableSince >= 2800) {
+                        return {
+                            ok: true,
+                            tableHtml,
+                            plainText: text,
+                            hasTable: Boolean(tableHtml),
+                        };
+                    }
+                }
+            }
+            await sleep(800);
+        }
+
+        return { ok: false, error: 'Gemini response timeout ho gaya.', plainText: lastText };
+    };
+
+    const sendAndWaitResponse = async (prevCount, timeoutMs = 240000) => {
+        const tryClickSend = () => {
+            const sendBtn = findVisibleButton([
+                'button[aria-label*="send" i]',
+                'button.send-button',
+                'button[mattooltip*="send" i]',
+            ]);
+            if (sendBtn && sendBtn.getAttribute('aria-disabled') !== 'true') {
+                sendBtn.click();
+                return true;
+            }
+            const editor =
+                document.querySelector('rich-textarea div[contenteditable="true"]') ||
+                document.querySelector('div.ql-editor[contenteditable="true"]');
+            if (editor) {
+                editor.dispatchEvent(
+                    new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true })
+                );
+                return true;
+            }
+            return false;
+        };
+
+        tryClickSend();
+        return waitForNewResponse(prevCount, timeoutMs, true, tryClickSend);
+    };
+
+    // -------------------------------------------------------------------------
+    // Message bridge with background.js
+    // -------------------------------------------------------------------------
+    chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+        (async () => {
+            try {
+                switch (msg.type) {
+                    case 'PING':
+                        sendResponse({ ok: true, page: 'gemini', url: location.href });
+                        break;
+
+                    case 'CANCEL_WAIT':
+                        cancelRequested = true;
+                        sendResponse({ ok: true });
+                        break;
+
+                    case 'GET_GEMINI_COUNT':
+                        sendResponse({ ok: true, count: getResponseNodes().length });
+                        break;
+
+                    case 'WAIT_GEMINI_RESPONSE': {
+                        cancelRequested = false;
+                        setKeepAlive(true);
+                        try {
+                            const responses = getResponseNodes();
+                            if (responses.length <= msg.prevCount) {
+                                // Check briefly if generation started
+                                const waitStart = await waitForNewResponse(msg.prevCount, msg.timeoutMs || 60000, false, null);
+                                sendResponse({ ...waitStart, attachMethod: 'resumed' });
+                            } else {
+                                const resp = await waitForNewResponse(msg.prevCount, msg.timeoutMs || 180000, false, null);
+                                sendResponse({ ...resp, attachMethod: 'resumed' });
+                            }
+                        } finally {
+                            setKeepAlive(false);
+                        }
+                        break;
+                    }
+
+                    case 'CHECK_VIDEO_CACHE': {
+                        const hit = Boolean(
+                            cachedVideo &&
+                            msg.videoUrl &&
+                            msg.sessionKey &&
+                            cachedVideo.videoUrl === msg.videoUrl &&
+                            cachedVideo.sessionKey === msg.sessionKey
+                        );
+                        sendResponse({
+                            ok: true,
+                            hit,
+                            filename: hit ? cachedVideo.filename : '',
+                            size: hit ? cachedVideo.file.size : 0,
+                        });
+                        break;
+                    }
+
+                    case 'PREPARE_VIDEO_TRANSFER': {
+                        const { transferId, videoUrl, sessionKey, filename, expectedBytes } = msg;
+                        clearAllTransfers();
+                        // Release old cached video immediately on cache-miss so two videos never coexist in RAM
+                        if (
+                            cachedVideo &&
+                            (cachedVideo.videoUrl !== videoUrl || cachedVideo.sessionKey !== sessionKey)
+                        ) {
+                            cachedVideo = null;
+                        }
+                        activeTransfers.set(transferId, {
+                            chunks: [],
+                            receivedBytes: 0,
+                            expectedBytes: Number(expectedBytes || 0),
+                            videoUrl,
+                            sessionKey,
+                            filename,
+                        });
+                        sendResponse({ ok: true });
+                        break;
+                    }
+
+                    case 'VIDEO_CHUNK': {
+                        const { transferId, chunkIndex, totalChunks, totalBytes, data, videoUrl, sessionKey, filename } = msg;
+                        let entry = activeTransfers.get(transferId);
+                        if (!entry) {
+                            clearAllTransfers();
+                            if (
+                                cachedVideo &&
+                                (cachedVideo.videoUrl !== videoUrl || cachedVideo.sessionKey !== sessionKey)
+                            ) {
+                                cachedVideo = null;
+                            }
+                            entry = {
+                                chunks: [],
+                                receivedBytes: 0,
+                                expectedBytes: Number(totalBytes || 0),
+                                videoUrl,
+                                sessionKey,
+                                filename,
+                            };
+                            activeTransfers.set(transferId, entry);
+                        }
+                        if (chunkIndex === entry.chunks.length) {
+                            const u8 = base64ToUint8(data);
+                            entry.chunks.push(u8);
+                            entry.receivedBytes += u8.byteLength;
+                        } else if (chunkIndex > entry.chunks.length) {
+                            sendResponse({ ok: false, error: `Out-of-order chunk ${chunkIndex} (expected ${entry.chunks.length})` });
+                            return;
+                        }
+
+                        // Backward-compatible auto-finalize if totalChunks was provided
+                        if (typeof totalChunks === 'number' && totalChunks > 0 && entry.chunks.length === totalChunks) {
+                            const blob = new Blob(entry.chunks, { type: 'video/mp4' });
+                            clearTransferEntry(entry);
+                            activeTransfers.delete(transferId);
+                            if (totalBytes > 0 && blob.size !== totalBytes) {
+                                sendResponse({ ok: false, error: `Chunk size mismatch: ${blob.size} != ${totalBytes}` });
+                                return;
+                            }
+                            const file = new File([blob], entry.filename || 'video.mp4', { type: 'video/mp4' });
+                            cachedVideo = {
+                                videoUrl: entry.videoUrl,
+                                sessionKey: entry.sessionKey,
+                                filename: entry.filename,
+                                file,
+                            };
+                            sendResponse({ ok: true, complete: true, size: file.size });
+                        } else {
+                            sendResponse({ ok: true, complete: false, received: entry.chunks.length });
+                        }
+                        break;
+                    }
+
+                    case 'FINALIZE_VIDEO_TRANSFER': {
+                        const { transferId, totalChunks, totalBytes, videoUrl, sessionKey, filename } = msg;
+                        const entry = activeTransfers.get(transferId);
+                        if (!entry) {
+                            sendResponse({ ok: false, error: 'Transfer state lost (tab reloaded or cleared).' });
+                            return;
+                        }
+                        if (typeof totalChunks === 'number' && entry.chunks.length !== totalChunks) {
+                            clearTransferEntry(entry);
+                            activeTransfers.delete(transferId);
+                            sendResponse({ ok: false, error: `Chunk count mismatch: ${entry.chunks.length} != ${totalChunks}` });
+                            return;
+                        }
+                        const blob = new Blob(entry.chunks, { type: 'video/mp4' });
+                        clearTransferEntry(entry);
+                        activeTransfers.delete(transferId);
+
+                        if (totalBytes > 0 && blob.size !== totalBytes) {
+                            sendResponse({ ok: false, error: `Chunk size mismatch: ${blob.size} != ${totalBytes}` });
+                            return;
+                        }
+                        const finalName = filename || entry.filename || 'video.mp4';
+                        const file = new File([blob], finalName, { type: 'video/mp4' });
+                        cachedVideo = {
+                            videoUrl: videoUrl || entry.videoUrl,
+                            sessionKey: sessionKey || entry.sessionKey,
+                            filename: finalName,
+                            file,
+                        };
+                        sendResponse({ ok: true, complete: true, size: file.size });
+                        break;
+                    }
+
+                    case 'ABORT_TRANSFER': {
+                        const entry = activeTransfers.get(msg.transferId);
+                        clearTransferEntry(entry);
+                        activeTransfers.delete(msg.transferId);
+                        sendResponse({ ok: true });
+                        break;
+                    }
+
+                    case 'OPEN_NEW_CHAT': {
+                        clearAllTransfers();
+                        cachedVideo = null;
+
+                        // Try Gemini's SPA "New chat" button first
+                        const newChatBtn = findVisibleButton([
+                            'a[href="/app"]',
+                            'a[href^="/app?"]',
+                            'button[aria-label*="new chat" i]',
+                            'a[aria-label*="new chat" i]',
+                            'button[data-test-id*="new-chat" i]',
+                        ]);
+
+                        const textNewChatBtn = newChatBtn || Array.from(document.querySelectorAll('button, a')).find((el) => {
+                            if (el.offsetParent === null) return false;
+                            return /^new chat$/i.test((el.textContent || '').trim());
+                        });
+
+                        if (textNewChatBtn) {
+                            textNewChatBtn.click();
+                            const end = Date.now() + 8000;
+                            while (Date.now() < end) {
+                                await sleep(300);
+                                const editorReady = Boolean(
+                                    document.querySelector('rich-textarea div[contenteditable="true"], div.ql-editor[contenteditable="true"]')
+                                );
+                                if (editorReady && getResponseNodes().length === 0) {
+                                    await sleep(500);
+                                    sendResponse({ ok: true, navigated: false, method: 'button' });
+                                    return;
+                                }
+                            }
+                        }
+
+                        // Fallback: hard navigate to fresh Gemini chat
+                        location.href = 'https://gemini.google.com/app?hl=en-IN';
+                        sendResponse({ ok: true, navigated: true, method: 'navigate' });
+                        break;
+                    }
+
+                    case 'SEND_MASTER_PROMPT': {
+                        cancelRequested = false;
+                        setKeepAlive(true);
+                        try {
+                            const waitEditorEnd = Date.now() + 15000;
+                            while (Date.now() < waitEditorEnd) {
+                                if (
+                                    document.querySelector(
+                                        'rich-textarea div[contenteditable="true"], div.ql-editor[contenteditable="true"], div[role="textbox"][contenteditable="true"]'
+                                    )
+                                ) {
+                                    break;
+                                }
+                                await sleep(300);
+                            }
+
+                            const prevCount = getResponseNodes().length;
+                            const fillRes = await fillPrompt(msg.promptText || '');
+                            if (!fillRes.ok) {
+                                sendResponse(fillRes);
+                                return;
+                            }
+                            await sleep(400);
+                            const resp = await sendAndWaitResponse(prevCount, msg.timeoutMs || 90000);
+                            sendResponse(resp);
+                        } finally {
+                            setKeepAlive(false);
+                        }
+                        break;
+                    }
+
+                    case 'RUN_GEMINI_TASK': {
+                        const { videoUrl, sessionKey, promptText, uploadTimeoutMs, responseTimeoutMs } = msg;
+                        if (
+                            !cachedVideo ||
+                            cachedVideo.videoUrl !== videoUrl ||
+                            cachedVideo.sessionKey !== sessionKey
+                        ) {
+                            sendResponse({ ok: false, error: 'Video cache mismatch — upload aborted for safety!' });
+                            return;
+                        }
+
+                        cancelRequested = false;
+                        setKeepAlive(true);
+                        try {
+                            const prevCount = getResponseNodes().length;
+                            const attachRes = await attachFileObject(cachedVideo.file);
+                            if (!attachRes.ok) {
+                                sendResponse(attachRes);
+                                return;
+                            }
+
+                            const readyRes = await waitForUploadReady(uploadTimeoutMs || 240000);
+                            if (!readyRes.ok) {
+                                sendResponse(readyRes);
+                                return;
+                            }
+
+                            const fillRes = await fillPrompt(promptText);
+                            if (!fillRes.ok) {
+                                sendResponse(fillRes);
+                                return;
+                            }
+
+                            await sleep(350);
+                            const resp = await sendAndWaitResponse(prevCount, responseTimeoutMs || 240000);
+                            sendResponse({ ...resp, attachMethod: attachRes.method });
+                        } finally {
+                            setKeepAlive(false);
+                        }
+                        break;
+                    }
+
+                    default:
+                        sendResponse({ ok: false, error: `Unknown gemini cmd: ${msg.type}` });
+                }
+            } catch (err) {
+                sendResponse({ ok: false, error: String(err && err.message ? err.message : err) });
+            }
+        })();
+        return true;
+    });
+})();

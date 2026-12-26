@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>LABOUR ↔ Gemini Auto</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header>
+    <div>
+      <h1>LABOUR ↔ Gemini</h1>
+      <p class="sub">
+        <span id="extVer">v1.8.0</span> • <button id="btnCheckUpdate" class="link-btn">Check update</button>
+      </p>
+    </div>
+    <span id="statusBadge" class="badge idle">IDLE</span>
+  </header>
+
+  <section id="updateBanner" class="update-banner" style="display:none;">
+    <span id="updateText">New update available!</span>
+    <a id="updateLink" href="https://github.com/anikeshaman/labour-gemini-ext/releases/latest" target="_blank" rel="noopener">Update</a>
+  </section>
+
+  <section class="hero-wrap">
+    <button id="btnLaunch" class="btn hero" title="Opens Gemini & LABOUR tabs, primes Master Prompt on new Gemini tab, logs in queued LABOUR ID, and starts reviewing">🚀 Launch &amp; Start All</button>
+  </section>
+
+  <section class="controls">
+    <button id="btnStart" class="btn primary">▶ Start Loop</button>
+    <button id="btnOne" class="btn secondary">1️⃣ Run 1 Task</button>
+    <button id="btnPause" class="btn warn" disabled>⏸ Pause</button>
+    <button id="btnStop" class="btn danger" disabled>⏹ Stop</button>
+  </section>
+
+  <section id="resumeWrap" class="tools" style="display:none;">
+    <button id="btnResume" class="btn success">▶ Resume (<span id="resumeLabel">-</span>)</button>
+  </section>
+
+  <section class="tools tools-row">
+    <button id="btnCancelAll" class="btn ghost">↩ Cancel Confirmed</button>
+    <button id="btnNewChat" class="btn ghost-blue">🔄 New Chat + Prompt</button>
+  </section>
+
+  <section class="stats">
+    <div class="stat"><span class="label">Submitted</span><strong id="stSubmitted">0</strong></div>
+    <div class="stat"><span class="label">Chat Videos</span><strong id="stChatVideos">0 / 50</strong></div>
+    <div class="stat"><span class="label">Skipped</span><strong id="stSkipped">0</strong></div>
+    <div class="stat"><span class="label">Last Result</span><strong id="stResult" class="wrap-text">-</strong></div>
+    <div class="stat wide"><span class="label">Last Task</span><strong id="stTask" class="wrap-text">-</strong></div>
+    <div class="stat wide"><span class="label">Video</span><strong id="stVideo" class="wrap-text">-</strong></div>
+    <div id="stMsgBox" class="stat wide"><span class="label">Message</span><strong id="stMsg" class="wrap-text">Ready</strong></div>
+  </section>
+
+  <section class="settings">
+    <label><input type="checkbox" id="optAutoActions" /> Auto Confirm / Return clips</label>
+    <label><input type="checkbox" id="optAutoNext" /> Direct Submit &amp; Next (0 missed only)</label>
+    <label><input type="checkbox" id="optSkipEmpty" /> Skip empty tasks ("No action clips")</label>
+    <label class="rotate-row">
+      <span><input type="checkbox" id="optAutoRotate" /> New Chat + Prompt every</span>
+      <input type="number" id="optRotateEvery" min="1" max="500" value="50" />
+      <span>videos</span>
+    </label>
+    <label><input type="checkbox" id="optAutoSwitch" /> Auto-switch next LABOUR ID when done</label>
+    <label><input type="checkbox" id="optAlerts" /> Desktop popup alerts (error / switch / done)</label>
+  </section>
+
+  <section class="accounts-wrap">
+    <div class="logs-head">
+      <span>LABOUR ID Queue (local only)</span>
+      <button id="btnResetAcc" class="link-btn">Reset</button>
+    </div>
+    <div class="acc-add">
+      <input type="text" id="accUser" placeholder="ID no. (e.g. 3014)" />
+      <input type="password" id="accPass" placeholder="Password" />
+      <button id="btnAddAcc" class="btn secondary">+ Add</button>
+    </div>
+    <div id="accList" class="acc-list"></div>
+  </section>
+
+  <section class="logs-wrap">
+    <div class="logs-head">
+      <span>Live Log</span>
+      <button id="btnClear" class="link-btn">Clear</button>
+    </div>
+    <pre id="logs"></pre>
+  </section>
+
+  <script src="popup.js"></script>
+</body>
+</html>

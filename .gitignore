@@ -1,0 +1,9 @@
+*.zip
+*.log
+*.env
+.env
+chrome_profile/
+temp_videos/
+run_log.csv
+.DS_Store
+Thumbs.db

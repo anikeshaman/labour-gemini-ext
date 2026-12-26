@@ -1,0 +1,41 @@
+{
+  "manifest_version": 3,
+  "name": "LABOUR ↔ Gemini Auto Reviewer",
+  "version": "1.8.0",
+  "description": "One-click Launch & Start auto-reviewer for LABOUR ↔ Gemini with GitHub update alerts, auto login/switch queue, desktop alerts, Master Prompt QA auto-fixer, and auto New Chat every 50 videos.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "permissions": [
+    "tabs",
+    "storage",
+    "scripting",
+    "notifications"
+  ],
+  "host_permissions": [
+    "http://120.79.192.226/*",
+    "https://gemini.google.com/*",
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "LABOUR ↔ Gemini Auto Reviewer"
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://120.79.192.226/*"],
+      "js": ["labour.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://gemini.google.com/*"],
+      "js": ["gemini.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
