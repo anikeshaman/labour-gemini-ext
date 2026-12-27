@@ -557,7 +557,7 @@ const normalizeLabourUsername = (raw) => {
 const getMaskedAccounts = () =>
     accountQueue.map((a) => ({ id: a.id, username: normalizeLabourUsername(a.username), status: a.status }));
 
-const UPDATE_JSON_URL = 'https://raw.githubusercontent.com/anikeshaman/labour-gemini-ext/main/version.json';
+const UPDATE_JSON_URL = 'https://gist.githubusercontent.com/anikeshaman/773aefc76d522dc091c8fa143b0c7e81/raw/version.json';
 const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000; // 6 hours
 
 let updateInfo = null; // { latestVersion, currentVersion, notes, downloadUrl, checkedAt, hasUpdate }

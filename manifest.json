@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "LABOUR ↔ Gemini Auto Reviewer",
-  "version": "1.8.1",
+  "version": "1.8.2",
   "description": "One-click Launch & Start auto-reviewer for LABOUR ↔ Gemini with GitHub update alerts, auto login/switch queue, desktop alerts, Master Prompt QA auto-fixer, and auto New Chat every 50 videos.",
   "icons": {
     "16": "icons/icon16.png",

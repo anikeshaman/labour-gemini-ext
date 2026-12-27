@@ -1,6 +1,6 @@
 {
-  "version": "1.8.1",
-  "notes": "Upgraded sleek L + Gemini sparkle logo (16/48/128 PNGs) and header branding inside the popup.",
+  "version": "1.8.2",
+  "notes": "Private repo mode: update checks now run through an unlisted Gist manifest (no source code exposed).",
   "download_url": "https://github.com/anikeshaman/labour-gemini-ext/releases/latest",
-  "zip_url": "https://github.com/anikeshaman/labour-gemini-ext/archive/refs/heads/main.zip"
+  "zip_url": ""
 }
