@@ -12,7 +12,7 @@
       <div>
         <h1>Dense AI</h1>
         <p class="sub">
-          <span id="extVer">v1.8.5</span> • <button id="btnCheckUpdate" class="link-btn">Check update</button>
+          <span id="extVer">v1.8.6</span> • <button id="btnCheckUpdate" class="link-btn">Check update</button>
         </p>
       </div>
     </div>
@@ -42,6 +42,20 @@
   <section class="tools tools-row">
     <button id="btnCancelAll" class="btn ghost">↩ Cancel Confirmed</button>
     <button id="btnNewChat" class="btn ghost-blue">🔄 New Chat + Prompt</button>
+  </section>
+
+  <section class="tools">
+    <button id="btnKeepAwake" class="btn awake-off" title="Keep screen &amp; PC awake using Chrome Power API (no mouse movement needed)">💤 Keep Screen On: OFF</button>
+  </section>
+
+  <section class="tools">
+    <button id="btnTaskFailMode" class="btn taskfail" title="Fix ONLY Task fail videos with Gemini, then fast-submit remaining tasks (4-digit PIN required)">🛠 Only Task Fail Fix</button>
+    <div id="pinBox" class="pin-box" style="display:none;">
+      <input type="password" id="pinInput" maxlength="4" inputmode="numeric" placeholder="4-digit PIN" />
+      <button id="btnPinGo" class="btn danger">Unlock &amp; Run</button>
+      <button id="btnPinCancel" class="btn ghost-mini">✕</button>
+      <span id="pinErr" class="pin-err" style="display:none;">Wrong PIN!</span>
+    </div>
   </section>
 
   <section class="stats">

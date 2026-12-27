@@ -3,6 +3,15 @@ importScripts('master_prompt.js');
 const LABOUR_HOST = '120.79.192.226';
 const GEMINI_HOST = 'gemini.google.com';
 const CHUNK_SIZE = 2 * 1024 * 1024; // 2 MB chunks (well below Chrome's 64 MB message limit)
+const TASK_FAIL_PIN_SHA256 = '253902860d09d7bb700c9a5d74a26cf406399d3a439551adac742ca1fe9ea91c';
+
+const sha256Hex = async (text) => {
+    const buf = new TextEncoder().encode(String(text || ''));
+    const hash = await crypto.subtle.digest('SHA-256', buf);
+    return Array.from(new Uint8Array(hash))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+};
 
 const DEFAULT_SETTINGS = {
     autoSubmitActions: true,
@@ -19,6 +28,7 @@ const DEFAULT_SETTINGS = {
 let isRunning = false;
 let stopRequested = false;
 let pauseRequested = false;
+let keepAwakeEnabled = false;
 let checkpoint = null;
 let runtimeLogs = [];
 let accountQueue = []; // [{ id, username, password, status: 'pending'|'active'|'done'|'failed' }]
@@ -55,6 +65,17 @@ const setStats = async (patch) => {
 const getSettings = async () => {
     const stored = await chrome.storage.local.get('settings');
     return { ...DEFAULT_SETTINGS, ...(stored.settings || {}) };
+};
+
+const applyKeepAwake = (on) => {
+    try {
+        if (!chrome.power) return false;
+        if (on) chrome.power.requestKeepAwake('display');
+        else chrome.power.releaseKeepAwake();
+        return true;
+    } catch (_) {
+        return false;
+    }
 };
 
 const notifyUser = async (title, message, priority = 2) => {
@@ -615,12 +636,14 @@ const checkForUpdates = async (force = false) => {
 };
 
 const restoreState = async () => {
-    const res = await chrome.storage.local.get(['stats', 'runtimeLogs', 'checkpoint', 'accountQueue', 'updateInfo']);
+    const res = await chrome.storage.local.get(['stats', 'runtimeLogs', 'checkpoint', 'accountQueue', 'updateInfo', 'keepAwakeEnabled']);
     if (res.stats) stats = { ...stats, ...res.stats };
     if (Array.isArray(res.runtimeLogs)) runtimeLogs = res.runtimeLogs;
     if (res.checkpoint) checkpoint = res.checkpoint;
     if (Array.isArray(res.accountQueue)) accountQueue = res.accountQueue;
     if (res.updateInfo) updateInfo = res.updateInfo;
+    keepAwakeEnabled = Boolean(res.keepAwakeEnabled);
+    applyKeepAwake(keepAwakeEnabled);
     checkForUpdates(false).catch(() => {});
 
     // Recover cleanly if MV3 service worker was terminated/restarted while running
@@ -656,6 +679,9 @@ const clearCheckpoint = async () => {
     await chrome.storage.local.remove('checkpoint').catch(() => {});
 };
 const stateReady = restoreState();
+chrome.runtime.onStartup?.addListener(() => {
+    stateReady.then(() => applyKeepAwake(keepAwakeEnabled)).catch(() => {});
+});
 
 const trySwitchToNextAccount = async (labourTabId, alreadyOnLogin = false) => {
     const nextAcc = accountQueue.find((a) => a.status === 'pending');
@@ -710,7 +736,7 @@ const trySwitchToNextAccount = async (labourTabId, alreadyOnLogin = false) => {
     return { ok: true, username: nextAcc.username };
 };
 
-const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch = false) => {
+const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch = false, modeOpts = {}) => {
     await stateReady;
     if (isRunning) return;
     isRunning = true;
@@ -724,6 +750,10 @@ const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch =
         const settings = await getSettings();
         const savedCp = resumeMode && checkpoint ? { ...checkpoint } : null;
         if (!resumeMode) await clearCheckpoint();
+
+        const onlyTaskFailMode = Boolean(modeOpts.onlyTaskFailMode || (savedCp && savedCp.onlyTaskFailMode));
+        let taskFailPhase = savedCp && savedCp.taskFailPhase ? savedCp.taskFailPhase : 'fail_only';
+        let justOpenedTaskFail = Boolean(savedCp && savedCp.onlyTaskFailMode && savedCp.taskFailPhase !== 'submit_rest');
 
         const maxTasks =
             overrideMaxTasks !== null
@@ -784,13 +814,22 @@ const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch =
             }
         }
 
-        await setStats({ status: 'running', message: savedCp ? `Resuming ${savedCp.taskId}...` : 'Running...' });
+        await setStats({
+            status: 'running',
+            message: savedCp
+                ? `Resuming ${savedCp.taskId}...`
+                : onlyTaskFailMode
+                    ? '🛠 Only Task Fail Fix: scanning...'
+                    : 'Running...',
+        });
         await addLog(
             savedCp
-                ? `Resumed from ${savedCp.taskId} @ ${savedCp.step}!`
-                : autoLaunch
-                    ? '🚀 Launch & Start All started!'
-                    : `Started! (maxTasks=${maxTasks === 0 ? 'Unlimited' : maxTasks}, AutoSubmitNext=${settings.autoSubmitNext})`
+                ? `Resumed from ${savedCp.taskId} @ ${savedCp.step}${onlyTaskFailMode ? ` [TaskFail:${taskFailPhase}]` : ''}!`
+                : onlyTaskFailMode
+                    ? '🛠 Only Task Fail Fix started! (Phase 1: Task fail → Gemini, Phase 2: Rest → Fast submit)'
+                    : autoLaunch
+                        ? '🚀 Launch & Start All started!'
+                        : `Started! (maxTasks=${maxTasks === 0 ? 'Unlimited' : maxTasks}, AutoSubmitNext=${settings.autoSubmitNext})`
         );
 
         let doneCount = savedCp ? Number(savedCp.doneCount || 0) : 0;
@@ -798,7 +837,15 @@ const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch =
 
         const handleInterrupt = async (cp, label) => {
             if (pauseRequested) {
-                if (cp) await saveCheckpoint({ ...cp, overrideMaxTasks: maxTasks, doneCount });
+                if (cp) {
+                    await saveCheckpoint({
+                        ...cp,
+                        overrideMaxTasks: maxTasks,
+                        doneCount,
+                        onlyTaskFailMode,
+                        taskFailPhase,
+                    });
+                }
                 await addLog(`PAUSED @ ${label} (${cp?.taskId || '-'}) — Resume se wahin se chalega.`);
                 await setStats({
                     status: 'paused',
@@ -838,30 +885,71 @@ const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch =
                 if (settings.autoSwitchAccount && accountQueue.some((a) => a.status === 'pending')) {
                     const swRes = await trySwitchToNextAccount(labourTab.id, true);
                     if (!swRes.ok) throw new Error(swRes.error);
+                    taskFailPhase = 'fail_only';
+                    justOpenedTaskFail = false;
                     await sleep(1200);
                     continue;
                 }
                 throw new Error('LABOUR login page open hai — Queue me pending ID add karo ya manually login karo.');
             } else if (state.onTasksList) {
                 pendingResumeCp = null;
-                await addLog('Tasks list par hoon — pehla Caption task open kar raha hoon...');
-                const openRes = await sendToTab(labourTab.id, { type: 'CLICK_FIRST_CAPTION' });
-                if (!openRes || !openRes.ok) {
-                    if (settings.autoSwitchAccount && accountQueue.some((a) => a.status === 'pending')) {
-                        await addLog('Is ID ke saare Caption tasks khatam — next ID switch kar raha hoon...');
-                        const swRes = await trySwitchToNextAccount(labourTab.id, false);
-                        if (!swRes.ok) throw new Error(swRes.error);
-                        await sleep(1200);
+
+                if (onlyTaskFailMode && taskFailPhase === 'fail_only') {
+                    await addLog('🛠 Phase 1: Task fail rows dhund raha hoon...');
+                    const failRes = await sendToTab(labourTab.id, { type: 'CLICK_TASK_FAIL_FIRST' });
+                    if (failRes && failRes.ok) {
+                        justOpenedTaskFail = true;
+                        await addLog(`Task fail mila — Gemini se fix kar raha hoon: ${failRes.rowText || ''}`);
+                    } else if (failRes && failRes.noTaskFailLeft) {
+                        taskFailPhase = 'submit_rest';
+                        justOpenedTaskFail = false;
+                        await addLog('Saare Task fail khatam! Phase 2: Page 1 par jakar baaki tasks fast submit kar raha hoon...');
+                        await setStats({ message: 'Phase 2: Submitting remaining tasks (no Gemini)...' });
+                        await chrome.tabs.update(labourTab.id, { url: `http://${LABOUR_HOST}/tasks/assigned` });
+                        await waitForTabComplete(labourTab.id, 30000);
+                        await sleep(900);
+                        await ensureInjected(labourTab.id, 'labour.js');
                         continue;
+                    } else {
+                        throw new Error(failRes?.error || 'Task fail scan fail hua.');
                     }
-                    await clearCheckpoint();
-                    await addLog(openRes?.error || 'Koi pending task nahi mila.');
-                    await setStats({ status: 'done', message: 'No more Caption tasks (all IDs done)' });
-                    await notifyUser('All IDs Done', 'No more pending Caption tasks left.', 2);
-                    break;
+                } else {
+                    await addLog(
+                        onlyTaskFailMode
+                            ? 'Phase 2: Agla remaining Caption task khol raha hoon (no Gemini)...'
+                            : 'Tasks list par hoon — pehla Caption task open kar raha hoon...'
+                    );
+                    const openRes = await sendToTab(labourTab.id, { type: 'CLICK_FIRST_CAPTION' });
+                    if (!openRes || !openRes.ok) {
+                        if (settings.autoSwitchAccount && accountQueue.some((a) => a.status === 'pending')) {
+                            await addLog('Is ID ke saare Caption tasks khatam — next ID switch kar raha hoon...');
+                            const swRes = await trySwitchToNextAccount(labourTab.id, false);
+                            if (!swRes.ok) throw new Error(swRes.error);
+                            taskFailPhase = 'fail_only';
+                            justOpenedTaskFail = false;
+                            await sleep(1200);
+                            continue;
+                        }
+                        await clearCheckpoint();
+                        await addLog(openRes?.error || 'Koi pending task nahi mila.');
+                        await setStats({ status: 'done', message: 'No more Caption tasks (all IDs done)' });
+                        await notifyUser('All IDs Done', 'No more pending Caption tasks left.', 2);
+                        break;
+                    }
                 }
             } else if (!state.onWorkspace) {
                 throw new Error(`LABOUR tab /workspace/label ya /tasks/assigned par nahi hai: ${state.url}`);
+            } else if (onlyTaskFailMode && taskFailPhase === 'fail_only' && !justOpenedTaskFail && !pendingResumeCp) {
+                // Started from inside an unknown workspace task — go back to /tasks/assigned first!
+                await addLog('Only Task Fail Fix: pehle Tasks list par wapas ja raha hoon...');
+                const backRes = await sendToTab(labourTab.id, { type: 'RETURN_TO_TASK_LIST' });
+                if (!backRes || !backRes.ok) {
+                    await chrome.tabs.update(labourTab.id, { url: `http://${LABOUR_HOST}/tasks/assigned` });
+                    await waitForTabComplete(labourTab.id, 30000);
+                    await ensureInjected(labourTab.id, 'labour.js');
+                }
+                await sleep(700);
+                continue;
             }
 
             await setLabourBadge(labourTab.id, '⏳ Loading task...', '#334155', true);
@@ -871,6 +959,39 @@ const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch =
 
             const taskId = state.taskId;
             await setStats({ lastTask: taskId });
+
+            // Phase 2 of Only Task Fail Fix: fast submit WITHOUT Gemini (leave Returned clips untouched!)
+            if (onlyTaskFailMode && taskFailPhase === 'submit_rest') {
+                await setLabourBadge(labourTab.id, '⚡ Fast Submit (no Gemini)...', '#0284c7', true);
+                await addLog(`Phase 2 fast submit (no Gemini): ${taskId}`);
+                const fastRes = await sendToTabWithTimeout(
+                    labourTab.id,
+                    {
+                        type: 'FAST_SUBMIT_TASK',
+                        payload: {
+                            prevTaskId: taskId,
+                            prevFirstClipSig: state.firstClipSig || '',
+                            timeoutMs: 25000,
+                        },
+                    },
+                    120000
+                );
+                if (!fastRes || !fastRes.ok) {
+                    throw new Error(fastRes?.error || `Fast submit fail hua: ${taskId}`);
+                }
+                doneCount++;
+                await clearCheckpoint();
+                await setStats({
+                    submitted: stats.submitted + 1,
+                    lastResult: `Fast: ${fastRes.method}${fastRes.skippedReturned ? ` (R skipped=${fastRes.skippedReturned})` : ''}`,
+                });
+                await addLog(
+                    `Fast submitted ${taskId} via ${fastRes.method}` +
+                        (fastRes.skippedReturned ? ` (returned untouched=${fastRes.skippedReturned})` : '')
+                );
+                await sleep(Number(settings.delayBetweenTasksMs || 1500));
+                continue;
+            }
 
             // Validate checkpoint only if task & video match exactly
             let cp = null;
@@ -931,6 +1052,8 @@ const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch =
                     taskId,
                     videoUrl: state.videoUrl,
                     sessionKey: state.sessionKey,
+                    onlyTaskFailMode,
+                    taskFailPhase,
                     firstClipSig: state.firstClipSig || '',
                     step: 'START',
                     promptText: '',
@@ -1132,7 +1255,11 @@ const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch =
 
             // STEP 5: Direct Submit & Next (with pending-clip re-check + Submit labels -> Back fallback)
             await sleep(500);
-            await addLog('Sab sahi hai! Clicking Submit & Next (auto-recovery enabled)...');
+            await addLog(
+                onlyTaskFailMode
+                    ? 'Task fail fixed! Submit labels → Back try kar raha hoon...'
+                    : 'Sab sahi hai! Clicking Submit & Next (auto-recovery enabled)...'
+            );
             const subRes = await sendToTabWithTimeout(
                 labourTab.id,
                 {
@@ -1143,6 +1270,7 @@ const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch =
                         tableHtml: cp.gemRes?.tableHtml || '',
                         plainText: cp.gemRes?.plainText || '',
                         autoSubmitActions: settings.autoSubmitActions,
+                        preferSubmitLabelsBack: Boolean(onlyTaskFailMode && taskFailPhase === 'fail_only'),
                         timeoutMs: 25000,
                     },
                 },
@@ -1153,9 +1281,21 @@ const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch =
             }
 
             doneCount++;
+            justOpenedTaskFail = false;
             await clearCheckpoint();
             await setStats({ submitted: stats.submitted + 1 });
             await addLog(`Task #${doneCount} done via ${subRes.method || 'Submit & Next'}!`);
+
+            // In Task-Fail Phase 1, always return to /tasks/assigned so non-fail tasks never hit Gemini!
+            if (onlyTaskFailMode && taskFailPhase === 'fail_only' && !subRes.returnedToList) {
+                await addLog('Phase 1: Tasks list par wapas ja raha hoon (next Task fail check)...');
+                const backRes = await sendToTab(labourTab.id, { type: 'RETURN_TO_TASK_LIST' });
+                if (!backRes || !backRes.ok) {
+                    await chrome.tabs.update(labourTab.id, { url: `http://${LABOUR_HOST}/tasks/assigned` });
+                    await waitForTabComplete(labourTab.id, 30000);
+                    await ensureInjected(labourTab.id, 'labour.js');
+                }
+            }
             await sleep(Number(settings.delayBetweenTasksMs || 2000));
         }
     } catch (err) {
@@ -1184,6 +1324,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
                 sendResponse({
                     ok: true,
                     isRunning,
+                    keepAwakeEnabled,
                     stats,
                     runtimeLogs,
                     hasCheckpoint: Boolean(checkpoint),
@@ -1191,6 +1332,18 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
                     accounts: getMaskedAccounts(),
                     updateInfo,
                 });
+                return;
+            }
+            if (msg.type === 'TOGGLE_KEEP_AWAKE') {
+                keepAwakeEnabled = typeof msg.enabled === 'boolean' ? msg.enabled : !keepAwakeEnabled;
+                const applied = applyKeepAwake(keepAwakeEnabled);
+                await chrome.storage.local.set({ keepAwakeEnabled }).catch(() => {});
+                await addLog(
+                    keepAwakeEnabled
+                        ? 'Keep Screen On: ON (display stays awake)'
+                        : 'Keep Screen On: OFF (normal sleep)'
+                );
+                sendResponse({ ok: applied, keepAwakeEnabled });
                 return;
             }
             if (msg.type === 'CHECK_UPDATE') {
@@ -1245,6 +1398,18 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             if (msg.type === 'AUTO_LAUNCH_START') {
                 if (!isRunning) {
                     runLoop(null, false, true);
+                }
+                sendResponse({ ok: true });
+                return;
+            }
+            if (msg.type === 'START_TASK_FAIL_MODE') {
+                const pinHash = await sha256Hex(msg.pin || '');
+                if (pinHash !== TASK_FAIL_PIN_SHA256) {
+                    sendResponse({ ok: false, error: 'Wrong 4-digit PIN!' });
+                    return;
+                }
+                if (!isRunning) {
+                    runLoop(null, false, true, { onlyTaskFailMode: true });
                 }
                 sendResponse({ ok: true });
                 return;

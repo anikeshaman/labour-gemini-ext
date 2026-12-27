@@ -262,6 +262,100 @@
         return { ok: false, error: '25 pages check kar liye, koi Caption task nahi mila.' };
     };
 
+    const findPaginationNextBtn = () => {
+        const candidates = Array.from(document.querySelectorAll('button, a')).filter((el) => {
+            if (el.offsetParent === null) return false;
+            if (el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+            if (el.classList.contains('disabled')) return false;
+            const txt = (el.textContent || '').trim();
+            const aria = (el.getAttribute('aria-label') || '').trim();
+            const title = (el.getAttribute('title') || '').trim();
+            return (
+                /^(next|next page|下一页|›|»|>)$/i.test(txt) ||
+                /\bnext\b/i.test(aria) ||
+                /\bnext\b/i.test(title)
+            );
+        });
+        return candidates[0] || null;
+    };
+
+    const findRowForCaptionBtn = (btn) => {
+        const tr = btn.closest('tr');
+        if (tr) return tr;
+        const roleRow = btn.closest('[role="row"]');
+        if (roleRow) return roleRow;
+        let cur = btn.parentElement;
+        for (let i = 0; i < 6 && cur && cur !== document.body; i++) {
+            const txt = (cur.textContent || '').trim();
+            if (/_task_\d+/i.test(txt) && txt.length < 600) return cur;
+            cur = cur.parentElement;
+        }
+        return btn.parentElement || btn;
+    };
+
+    const clickNextTaskFailTask = async () => {
+        const findTaskFailCaptionBtn = () => {
+            const captionBtns = Array.from(document.querySelectorAll('button, a')).filter(
+                (b) => /^caption$/i.test((b.textContent || '').trim()) && !b.disabled && b.offsetParent !== null
+            );
+            for (const btn of captionBtns) {
+                const row = findRowForCaptionBtn(btn);
+                const rowText = (row?.innerText || row?.textContent || '').replace(/\s+/g, ' ').trim();
+                if (/\btask\s*fail\b/i.test(rowText)) {
+                    return { btn, rowText: rowText.slice(0, 120) };
+                }
+            }
+            return null;
+        };
+
+        for (let pageTry = 0; pageTry < 25; pageTry++) {
+            const hit = findTaskFailCaptionBtn();
+            if (hit) {
+                hit.btn.click();
+                const ok = await waitFor(() => location.pathname.includes('/workspace/label'), 20000, 300);
+                if (ok) await sleep(1200);
+                return { ok: Boolean(ok), isTaskFail: true, rowText: hit.rowText };
+            }
+
+            const nextBtn = findPaginationNextBtn();
+            if (!nextBtn) {
+                return { ok: false, noTaskFailLeft: true, error: 'Koi aur Task fail row nahi mila.' };
+            }
+
+            const beforeSig = (document.body.innerText || '').slice(0, 1200);
+            nextBtn.click();
+            const changed = await waitFor(
+                () => ((document.body.innerText || '').slice(0, 1200) !== beforeSig ? true : null),
+                8000,
+                250
+            );
+            if (!changed) {
+                return { ok: false, noTaskFailLeft: true, error: 'Saare pages check ho gaye — koi aur Task fail nahi mila.' };
+            }
+            await sleep(800);
+        }
+
+        return { ok: false, noTaskFailLeft: true, error: '25 pages scan kiye — koi aur Task fail nahi mila.' };
+    };
+
+    const returnToTaskList = async () => {
+        if (!location.pathname.includes('/workspace/label')) {
+            return { ok: true, alreadyOnList: true };
+        }
+        const backRe = /^[<\u2039\u2190\s]*Back$/i;
+        const backBtn = await waitFor(() => findEnabledButton(backRe), 5000, 100);
+        if (!backBtn) {
+            return { ok: false, error: '< Back button nahi mila.' };
+        }
+        backBtn.click();
+        const ok = await waitFor(() => !location.pathname.includes('/workspace/label'), 15000, 250);
+        if (ok) {
+            await sleep(800);
+            return { ok: true };
+        }
+        return { ok: false, error: '< Back click kiya par tasks list par wapas nahi aaya.' };
+    };
+
     const extractClipsPrompt = async () => {
         const cards = Array.from(document.querySelectorAll('.action-card'));
         const blocks = [];
@@ -1181,11 +1275,40 @@
         tableHtml,
         plainText,
         autoSubmitActions,
+        preferSubmitLabelsBack = false,
         timeoutMs = 25000,
     }) => {
         const submitNextRe = /^Submit\s*&\s*Next$/i;
         const submitLabelsRe = /^Submit\s+labels$/i;
         const backRe = /^[<\u2039\u2190\s]*Back$/i;
+
+        // In Task-Fail-Only Phase 1, prefer Submit labels -> < Back so we land cleanly on /tasks/assigned
+        if (preferSubmitLabelsBack) {
+            const subLabelsFirst = await waitFor(() => findEnabledButton(submitLabelsRe), 3000, 100);
+            if (subLabelsFirst && findPendingCards().length === 0) {
+                toast('Task fail fixed — Submit labels → Back...', false, 4000);
+                subLabelsFirst.click();
+                await sleep(1400);
+                if (!location.pathname.includes('/workspace/label')) {
+                    return { ok: true, returnedToList: true, method: 'Submit labels' };
+                }
+                const backBtnFirst = await waitFor(() => findEnabledButton(backRe), 4500, 100);
+                if (backBtnFirst) {
+                    backBtnFirst.click();
+                    const backOk = await waitFor(() => !location.pathname.includes('/workspace/label'), 15000, 250);
+                    if (backOk) {
+                        await sleep(800);
+                        return { ok: true, returnedToList: true, method: 'Submit labels → Back' };
+                    }
+                }
+                // Check if Submit labels auto-advanced to next task
+                const stAfterFirst = getTaskState();
+                if (stAfterFirst.taskId !== prevTaskId && !stAfterFirst.loading) {
+                    await sleep(600);
+                    return { ok: true, returnedToList: false, method: 'Submit labels (auto next)' };
+                }
+            }
+        }
 
         // 1. Try Submit & Next first (wait up to 4s)
         let subNextBtn = await waitFor(() => findEnabledButton(submitNextRe), 4000, 100);
@@ -1253,6 +1376,132 @@
             return { ok: true, returnedToList: true, method: 'Submit labels → Back', fixed: fixedInfo.fixed };
         }
         return { ok: false, error: 'Submit labels → Back click kiya par tasks list par wapas nahi aaya.' };
+    };
+
+    const isStrictlyReturnedCard = (c) => {
+        if (!c || c.querySelector('.action-return-panel')) return false;
+        const cls = c.className || '';
+        if (/\b(returned|rejected)\b/i.test(cls)) return true;
+        if (c.classList.contains('confirmed')) return false;
+        const hdr = (c.querySelector('.action-card-header')?.textContent || '').replace(/\s+/g, ' ');
+        if (/\b(returned|rejected)\b/i.test(hdr)) return true;
+        if (c.querySelector('.return-reason, .action-return-reason, .action-return-tags, .return-tag')) return true;
+        const badgeNodes = Array.from(c.querySelectorAll('.badge, .tag, .status, [class*="badge"], [class*="status"], [class*="tag"]'));
+        return badgeNodes.some((b) => /\b(returned|rejected)\b/i.test((b.textContent || '').trim()));
+    };
+
+    const fastSubmitWithoutGemini = async ({ prevTaskId, prevFirstClipSig, timeoutMs = 25000 } = {}) => {
+        const submitNextRe = /^Submit\s*&\s*Next$/i;
+        const submitLabelsRe = /^Submit\s+labels$/i;
+        const backRe = /^[<\u2039\u2190\s]*Back$/i;
+
+        // 1. Direct Submit & Next if already enabled
+        let subNextBtn = await waitFor(() => findEnabledButton(submitNextRe), 2500, 100);
+        if (subNextBtn) {
+            subNextBtn.click();
+            const exitRes = await waitForTaskExit(prevTaskId, prevFirstClipSig, timeoutMs);
+            if (exitRes.ok) return { ...exitRes, method: 'Submit & Next (direct)', reconfirmed: 0, skippedReturned: 0 };
+        }
+
+        // 2. Unlock & re-confirm non-returned clips ONLY (leave Returned clips 100% untouched!)
+        const cards = Array.from(document.querySelectorAll('.action-list .action-card, .action-card'));
+        let reconfirmed = 0;
+        let skippedReturned = 0;
+
+        for (const card of cards) {
+            if (isStrictlyReturnedCard(card)) {
+                skippedReturned++;
+                continue;
+            }
+
+            card.scrollIntoView({ behavior: 'instant', block: 'center' });
+            const actionsBox = await selectCard(card);
+            if (!actionsBox) continue;
+
+            // Double-check after selecting in case return state renders on expand
+            if (isStrictlyReturnedCard(card)) {
+                skippedReturned++;
+                continue;
+            }
+
+            // If confirmed, Cancel Confirm -> Confirm to re-validate
+            if (card.classList.contains('confirmed')) {
+                const cancelBtn = await waitFor(() => getCancelConfirmBtn(card), 1200, 40);
+                if (cancelBtn) {
+                    cancelBtn.click();
+                    const unlocked = await waitFor(() => !card.classList.contains('confirmed'), 3000, 50);
+                    if (!unlocked) continue;
+                    await sleep(60);
+                }
+            }
+
+            // Click Confirm on unlocked / pending card (skip if Return panel is open)
+            if (card.querySelector('.action-return-panel')) {
+                skippedReturned++;
+                continue;
+            }
+
+            const readyConfirm = await waitFor(() => {
+                const { confirmBtn } = getCardActionButtons(card);
+                return confirmBtn && !confirmBtn.disabled ? confirmBtn : null;
+            }, 1500, 40);
+
+            if (readyConfirm) {
+                readyConfirm.click();
+                const confirmedOk = await waitFor(() => card.classList.contains('confirmed'), 3000, 50);
+                if (confirmedOk) reconfirmed++;
+                await sleep(70);
+            }
+        }
+
+        // 3. Retry Submit & Next after re-confirming
+        subNextBtn = await waitFor(() => findEnabledButton(submitNextRe), 4000, 100);
+        if (subNextBtn) {
+            subNextBtn.click();
+            const exitRes = await waitForTaskExit(prevTaskId, prevFirstClipSig, timeoutMs);
+            if (exitRes.ok) {
+                return {
+                    ...exitRes,
+                    method: `Submit & Next (re-confirmed ${reconfirmed})`,
+                    reconfirmed,
+                    skippedReturned,
+                };
+            }
+        }
+
+        // 4. Fallback: Submit labels -> < Back
+        const subLabelsBtn = await waitFor(() => findEnabledButton(submitLabelsRe), 3000, 100);
+        if (!subLabelsBtn) {
+            return {
+                ok: false,
+                error: `Submit & Next aur Submit labels dono disabled hain (reconfirmed=${reconfirmed}, returnedSkipped=${skippedReturned}).`,
+            };
+        }
+
+        toast(`Submit & Next disabled — Submit labels → Back... (reconfirmed=${reconfirmed})`, true, 4500);
+        subLabelsBtn.click();
+        await sleep(1400);
+
+        if (!location.pathname.includes('/workspace/label')) {
+            return { ok: true, returnedToList: true, method: 'Submit labels', reconfirmed, skippedReturned };
+        }
+        const stAfter = getTaskState();
+        if (stAfter.taskId !== prevTaskId && !stAfter.loading) {
+            await sleep(600);
+            return { ok: true, returnedToList: false, method: 'Submit labels (auto next)', reconfirmed, skippedReturned };
+        }
+
+        const backBtn = await waitFor(() => findEnabledButton(backRe), 4000, 100);
+        if (!backBtn) {
+            return { ok: false, error: 'Submit labels click kiya par < Back button nahi mila.' };
+        }
+        backBtn.click();
+        const backOk = await waitFor(() => !location.pathname.includes('/workspace/label'), 15000, 250);
+        if (backOk) {
+            await sleep(800);
+            return { ok: true, returnedToList: true, method: 'Submit labels → Back', reconfirmed, skippedReturned };
+        }
+        return { ok: false, error: 'Submit labels → Back ke baad tasks list par wapas nahi aaya.' };
     };
 
     const applyGeminiBatch = async ({ tableHtml, plainText, autoSubmitActions, expectedTaskId }) => {
@@ -1691,6 +1940,15 @@
                         break;
                     case 'CLICK_FIRST_CAPTION':
                         sendResponse(await clickFirstCaptionTask());
+                        break;
+                    case 'CLICK_TASK_FAIL_FIRST':
+                        sendResponse(await clickNextTaskFailTask());
+                        break;
+                    case 'RETURN_TO_TASK_LIST':
+                        sendResponse(await returnToTaskList());
+                        break;
+                    case 'FAST_SUBMIT_TASK':
+                        sendResponse(await fastSubmitWithoutGemini(msg.payload || {}));
                         break;
                     case 'EXTRACT_CLIPS':
                         sendResponse({ ok: true, ...(await extractClipsPrompt()) });

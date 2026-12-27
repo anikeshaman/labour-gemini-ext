@@ -82,8 +82,15 @@ const renderStatus = async () => {
     try {
         const res = await chrome.runtime.sendMessage({ type: 'GET_STATUS' });
         if (!res || !res.ok) return;
-        const { isRunning, stats, runtimeLogs, hasCheckpoint, checkpointSummary, accounts, updateInfo } = res;
+        const { isRunning, keepAwakeEnabled, stats, runtimeLogs, hasCheckpoint, checkpointSummary, accounts, updateInfo } = res;
         renderAccounts(accounts);
+
+        const awakeBtn = el('btnKeepAwake');
+        if (awakeBtn) {
+            const on = Boolean(keepAwakeEnabled);
+            awakeBtn.className = on ? 'btn awake-on' : 'btn awake-off';
+            awakeBtn.textContent = on ? '☀️ Keep Screen On: ON' : '💤 Keep Screen On: OFF';
+        }
 
         try {
             el('extVer').textContent = `v${chrome.runtime.getManifest().version}`;
@@ -108,6 +115,8 @@ const renderStatus = async () => {
         el('btnStop').disabled = !isRunning && !hasCheckpoint;
         el('btnCancelAll').disabled = isRunning;
         el('btnNewChat').disabled = isRunning;
+        el('btnTaskFailMode').disabled = isRunning;
+        if (isRunning) el('pinBox').style.display = 'none';
 
         const resumeWrap = el('resumeWrap');
         if (!isRunning && hasCheckpoint) {
@@ -196,6 +205,60 @@ el('btnNewChat').addEventListener('click', async () => {
     await saveSettings();
     await chrome.runtime.sendMessage({ type: 'NEW_CHAT_WITH_PROMPT' });
     renderStatus();
+});
+
+el('btnKeepAwake').addEventListener('click', async () => {
+    await chrome.runtime.sendMessage({ type: 'TOGGLE_KEEP_AWAKE' });
+    renderStatus();
+});
+
+const submitTaskFailPin = async () => {
+    const pin = el('pinInput').value.trim();
+    const errEl = el('pinErr');
+    errEl.style.display = 'none';
+    if (!/^\d{4}$/.test(pin)) {
+        errEl.textContent = 'Enter 4-digit PIN';
+        errEl.style.display = 'block';
+        return;
+    }
+    await saveSettings();
+    const res = await chrome.runtime.sendMessage({ type: 'START_TASK_FAIL_MODE', pin });
+    if (!res || !res.ok) {
+        errEl.textContent = res?.error || 'Wrong PIN!';
+        errEl.style.display = 'block';
+        el('pinInput').value = '';
+        el('pinInput').focus();
+        return;
+    }
+    el('pinInput').value = '';
+    el('pinBox').style.display = 'none';
+    renderStatus();
+};
+
+el('btnTaskFailMode').addEventListener('click', () => {
+    const box = el('pinBox');
+    const show = box.style.display === 'none';
+    box.style.display = show ? 'grid' : 'none';
+    el('pinErr').style.display = 'none';
+    if (show) {
+        el('pinInput').value = '';
+        el('pinInput').focus();
+    }
+});
+
+el('btnPinGo').addEventListener('click', submitTaskFailPin);
+el('btnPinCancel').addEventListener('click', () => {
+    el('pinBox').style.display = 'none';
+    el('pinInput').value = '';
+    el('pinErr').style.display = 'none';
+});
+el('pinInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+        e.preventDefault();
+        submitTaskFailPin();
+    } else if (e.key === 'Escape') {
+        el('pinBox').style.display = 'none';
+    }
 });
 
 el('btnCheckUpdate').addEventListener('click', async () => {
