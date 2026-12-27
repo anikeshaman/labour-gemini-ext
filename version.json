@@ -1,6 +1,6 @@
 {
-  "version": "1.8.4",
-  "notes": "Updated Dense AI logo (D + Gemini sparkle icons).",
+  "version": "1.8.5",
+  "notes": "Restored original numeric Account ID auto-mapping and profile dropdown matching while keeping Dense AI branding and logo.",
   "download_url": "https://github.com/anikeshaman/labour-gemini-ext/releases/latest",
   "zip_url": ""
 }

@@ -549,7 +549,10 @@ const saveAccounts = async () => {
     await chrome.storage.local.set({ accountQueue }).catch(() => {});
 };
 
-const normalizeLabourUsername = (raw) => String(raw || '').trim();
+const normalizeLabourUsername = (raw) => {
+    const s = String(raw || '').trim();
+    return /^\d+$/.test(s) ? `sky loon text_${s}` : s;
+};
 
 const getMaskedAccounts = () =>
     accountQueue.map((a) => ({ id: a.id, username: normalizeLabourUsername(a.username), status: a.status }));
