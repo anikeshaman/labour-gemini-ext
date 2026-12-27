@@ -64,7 +64,7 @@ const notifyUser = async (title, message, priority = 2) => {
         chrome.notifications.create({
             type: 'basic',
             iconUrl: 'icons/icon128.png',
-            title: String(title || 'LABOUR ↔ Gemini').slice(0, 80),
+            title: String(title || 'Dense AI').slice(0, 80),
             message: String(message || '').slice(0, 300),
             priority,
         });
@@ -549,10 +549,7 @@ const saveAccounts = async () => {
     await chrome.storage.local.set({ accountQueue }).catch(() => {});
 };
 
-const normalizeLabourUsername = (raw) => {
-    const s = String(raw || '').trim();
-    return /^\d+$/.test(s) ? `sky loon text_${s}` : s;
-};
+const normalizeLabourUsername = (raw) => String(raw || '').trim();
 
 const getMaskedAccounts = () =>
     accountQueue.map((a) => ({ id: a.id, username: normalizeLabourUsername(a.username), status: a.status }));

@@ -1,6 +1,6 @@
 {
-  "version": "1.8.2",
-  "notes": "Private repo mode: update checks now run through an unlisted Gist manifest (no source code exposed).",
+  "version": "1.8.3",
+  "notes": "Renamed extension to Dense AI and cleaned README/UI references.",
   "download_url": "https://github.com/anikeshaman/labour-gemini-ext/releases/latest",
   "zip_url": ""
 }

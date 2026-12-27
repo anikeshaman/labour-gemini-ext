@@ -1,9 +1,9 @@
 @echo off
-title LABOUR Gemini Extension - Install / Update
+title Dense AI - Install / Update
 cd /d "%~dp0"
 echo ================================================
-echo   LABOUR ^<-^> Gemini Auto Reviewer
-echo   Private-Repo Compatible Updater
+echo   Dense AI
+echo   Install / Update
 echo ================================================
 echo.
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
@@ -38,6 +38,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
 echo.
 echo Next step:
 echo   1. Open chrome://extensions
-echo   2. Click Reload icon on LABOUR ^<-^> Gemini Auto Reviewer
+echo   2. Click Reload icon on Dense AI
 echo.
 pause

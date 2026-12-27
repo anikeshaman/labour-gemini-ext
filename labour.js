@@ -1494,7 +1494,7 @@
                 if (rect.width > 420 || rect.height > 90) return false;
                 const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
                 if (!txt || txt.length > 80) return false;
-                return /\bannotator\b/i.test(txt) || /sky\s*loon/i.test(txt) || /_\d{3,}/.test(txt);
+                return /\bannotator\b/i.test(txt) || /_\d{3,}/.test(txt);
             });
 
             // Prefer innermost button/[role=button] or smallest wrapper

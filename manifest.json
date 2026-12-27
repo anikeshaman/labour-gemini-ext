@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "LABOUR ↔ Gemini Auto Reviewer",
-  "version": "1.8.2",
-  "description": "One-click Launch & Start auto-reviewer for LABOUR ↔ Gemini with GitHub update alerts, auto login/switch queue, desktop alerts, Master Prompt QA auto-fixer, and auto New Chat every 50 videos.",
+  "name": "Dense AI",
+  "version": "1.8.3",
+  "description": "Dense AI — One-click Launch & Start auto-reviewer with update alerts, auto login/switch queue, desktop alerts, QA auto-fixer, and auto New Chat rotation.",
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
@@ -24,7 +24,7 @@
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "LABOUR ↔ Gemini Auto Reviewer"
+    "default_title": "Dense AI"
   },
   "content_scripts": [
     {
