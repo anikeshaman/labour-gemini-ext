@@ -902,22 +902,31 @@ const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch =
                 throw new Error('LABOUR login page open hai — Queue me pending ID add karo ya manually login karo.');
             } else if (state.onTasksList) {
                 pendingResumeCp = null;
+                await ensureInjected(labourTab.id, 'labour.js');
+                const readyList = await sendToTabWithTimeout(labourTab.id, { type: 'WAIT_TASKS_READY', timeoutMs: 25000 }, 30000);
+                if (readyList && readyList.onLoginPage) continue;
 
                 if (onlyTaskFailMode && taskFailPhase === 'fail_only') {
-                    await addLog('🛠 Phase 1: Task fail rows dhund raha hoon...');
-                    const failRes = await sendToTab(labourTab.id, { type: 'CLICK_TASK_FAIL_FIRST' });
+                    await addLog(
+                        `🛠 Phase 1: Task fail scan (${readyList?.captionCount ?? '?'} Caption, ${readyList?.failCount ?? '?'} Task fail visible)...`
+                    );
+                    const failRes = await sendToTabWithTimeout(labourTab.id, { type: 'CLICK_TASK_FAIL_FIRST' }, 90000);
                     if (failRes && failRes.ok) {
                         justOpenedTaskFail = true;
                         await addLog(`Task fail mila — Gemini se fix kar raha hoon: ${failRes.rowText || ''}`);
+                    } else if (failRes && failRes.onLoginPage) {
+                        continue;
                     } else if (failRes && failRes.noTaskFailLeft) {
                         taskFailPhase = 'submit_rest';
                         justOpenedTaskFail = false;
-                        await addLog('Saare Task fail khatam! Phase 2: Page 1 par jakar baaki tasks fast submit kar raha hoon...');
+                        await addLog(
+                            `${failRes.error || 'Saare Task fail khatam!'} → Phase 2: Page 1 par jakar baaki tasks fast submit kar raha hoon...`
+                        );
                         await setStats({ message: 'Phase 2: Submitting remaining tasks (no Gemini)...' });
                         await chrome.tabs.update(labourTab.id, { url: `http://${LABOUR_HOST}/tasks/assigned` });
                         await waitForTabComplete(labourTab.id, 30000);
-                        await sleep(900);
                         await ensureInjected(labourTab.id, 'labour.js');
+                        await sendToTabWithTimeout(labourTab.id, { type: 'WAIT_TASKS_READY', timeoutMs: 25000 }, 30000);
                         continue;
                     } else {
                         throw new Error(failRes?.error || 'Task fail scan fail hua.');
@@ -925,10 +934,10 @@ const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch =
                 } else {
                     await addLog(
                         onlyTaskFailMode
-                            ? 'Phase 2: Agla remaining Caption task khol raha hoon (no Gemini)...'
+                            ? `Phase 2: Agla remaining Caption task khol raha hoon (${readyList?.captionCount ?? '?'} visible, no Gemini)...`
                             : 'Tasks list par hoon — pehla Caption task open kar raha hoon...'
                     );
-                    const openRes = await sendToTab(labourTab.id, { type: 'CLICK_FIRST_CAPTION' });
+                    const openRes = await sendToTabWithTimeout(labourTab.id, { type: 'CLICK_FIRST_CAPTION' }, 90000);
                     if (!openRes || !openRes.ok) {
                         if (settings.autoSwitchAccount && accountQueue.some((a) => a.status === 'pending')) {
                             await addLog('Is ID ke saare Caption tasks khatam — next ID switch kar raha hoon...');
@@ -942,6 +951,7 @@ const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch =
                         await clearCheckpoint();
                         await addLog(openRes?.error || 'Koi pending task nahi mila.');
                         await setStats({ status: 'done', message: 'No more Caption tasks (all IDs done)' });
+                        await setLabourBadge(labourTab.id, `✅ Done (${doneCount})`, '#15803d', false);
                         await notifyUser('All IDs Done', 'No more pending Caption tasks left.', 2);
                         break;
                     }
@@ -971,6 +981,21 @@ const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch =
 
             // Phase 2 of Only Task Fail Fix: fast submit WITHOUT Gemini (leave Returned clips untouched!)
             if (onlyTaskFailMode && taskFailPhase === 'submit_rest') {
+                if (state.noClips || state.totalCards === 0) {
+                    await addLog(`Phase 2 skipping empty task: ${taskId} ("No action clips yet")`);
+                    const navRes = await sendToTab(labourTab.id, {
+                        type: 'CLICK_NAV',
+                        pattern: '^Next$',
+                        prevTaskId: taskId,
+                        prevFirstClipSig: state.firstClipSig || '',
+                    });
+                    if (!navRes || !navRes.ok) {
+                        await sendToTab(labourTab.id, { type: 'RETURN_TO_TASK_LIST' }).catch(() => {});
+                    }
+                    await setStats({ skipped: stats.skipped + 1 });
+                    await sleep(600);
+                    continue;
+                }
                 await setLabourBadge(labourTab.id, '⚡ Fast Submit (no Gemini)...', '#0284c7', true);
                 await addLog(`Phase 2 fast submit (no Gemini): ${taskId}`);
                 const fastRes = await sendToTabWithTimeout(

@@ -208,40 +208,91 @@
         return last;
     };
 
-    const clickFirstCaptionTask = async () => {
-        const findCaptionBtn = () =>
-            Array.from(document.querySelectorAll('button, a')).find(
-                (b) => /^caption$/i.test((b.textContent || '').trim()) && !b.disabled && b.offsetParent !== null
-            );
+    const isBtnVisible = (el) => {
+        if (!el) return false;
+        const style = window.getComputedStyle(el);
+        if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return false;
+        const rect = el.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+    };
 
-        const findNextPageBtn = () => {
-            const candidates = Array.from(document.querySelectorAll('button, a')).filter((el) => {
-                if (el.offsetParent === null) return false;
-                if (el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
-                if (el.classList.contains('disabled')) return false;
-                const txt = (el.textContent || '').trim();
-                const aria = (el.getAttribute('aria-label') || '').trim();
-                const title = (el.getAttribute('title') || '').trim();
-                return (
-                    /^(next|next page|下一页|›|»|>)$/i.test(txt) ||
-                    /\bnext\b/i.test(aria) ||
-                    /\bnext\b/i.test(title)
-                );
-            });
-            return candidates[0] || null;
-        };
+    const getVisibleCaptionButtons = () =>
+        Array.from(document.querySelectorAll('button, a')).filter(
+            (b) => /^caption$/i.test((b.textContent || '').trim()) && !b.disabled && b.getAttribute('aria-disabled') !== 'true' && isBtnVisible(b)
+        );
+
+    const isTasksListLoading = () => {
+        const bodyTxt = document.body ? (document.body.innerText || '') : '';
+        if (/\bloading tasks?\b|\bloading\.\.\./i.test(bodyTxt)) return true;
+        const spinners = document.querySelectorAll('.spinner, .loading, [aria-busy="true"], .el-loading-mask');
+        return Array.from(spinners).some((el) => isBtnVisible(el));
+    };
+
+    const waitForTasksListReady = async (timeoutMs = 25000) => {
+        const start = Date.now();
+        let emptyStableSince = 0;
+        while (Date.now() - start < timeoutMs) {
+            if (findVisiblePasswordInput()) {
+                return { ok: true, onLoginPage: true, captionCount: 0, failCount: 0 };
+            }
+            if (location.pathname.includes('/workspace/label')) {
+                return { ok: true, onWorkspace: true, captionCount: 0, failCount: 0 };
+            }
+            const loading = isTasksListLoading();
+            const captionBtns = getVisibleCaptionButtons();
+            if (!loading && captionBtns.length > 0) {
+                await sleep(350);
+                const finalBtns = getVisibleCaptionButtons();
+                const failCount = finalBtns.filter((btn) => {
+                    const row = findRowForCaptionBtn(btn);
+                    return /\btask\s*fail\b/i.test((row?.innerText || row?.textContent || ''));
+                }).length;
+                return { ok: true, captionCount: finalBtns.length, failCount };
+            }
+
+            // If table has rows (even without Caption buttons) or explicit empty text, wait briefly to confirm settled
+            const bodyTxt = document.body ? (document.body.innerText || '') : '';
+            const hasTaskRows = /_task_\d+/i.test(bodyTxt);
+            const hasEmptyMsg = /\bno tasks?\b|\bno data\b|\bno unfinished\b|\b0\s*task/i.test(bodyTxt);
+            const elapsed = Date.now() - start;
+            if (!loading && (hasTaskRows || hasEmptyMsg) && elapsed > 2000) {
+                if (!emptyStableSince) emptyStableSince = Date.now();
+                if (Date.now() - emptyStableSince >= 1800) {
+                    return { ok: true, captionCount: captionBtns.length, failCount: 0, settledWithoutCaption: true };
+                }
+            } else {
+                emptyStableSince = 0;
+            }
+            await sleep(400);
+        }
+        const captionBtns = getVisibleCaptionButtons();
+        return { ok: true, timedOut: true, captionCount: captionBtns.length, failCount: 0 };
+    };
+
+    const clickFirstCaptionTask = async () => {
+        const findCaptionBtn = () => getVisibleCaptionButtons()[0] || null;
+
+        // Always wait for API rows to finish rendering before scanning!
+        await waitForTasksListReady(25000);
 
         // Try current page, then advance pagination pages if needed (max 25 pages safety cap)
         for (let pageTry = 0; pageTry < 25; pageTry++) {
-            const btn = findCaptionBtn();
+            let btn = findCaptionBtn();
+            if (!btn) {
+                // One extra short wait in case list rendered late
+                await waitForTasksListReady(5000);
+                btn = findCaptionBtn();
+            }
             if (btn) {
+                btn.scrollIntoView({ behavior: 'instant', block: 'center' });
+                await sleep(120);
                 btn.click();
                 const ok = await waitFor(() => location.pathname.includes('/workspace/label'), 20000, 300);
                 if (ok) await sleep(1200);
                 return { ok: Boolean(ok) };
             }
 
-            const nextBtn = findNextPageBtn();
+            const nextBtn = findPaginationNextBtn();
             if (!nextBtn) {
                 return { ok: false, error: 'Current ya next pages par koi open karne layak Caption button nahi mila.' };
             }
@@ -256,7 +307,7 @@
             if (!changed) {
                 return { ok: false, error: 'Pagination Next click kiya par page change nahi hua (last page ho sakta hai).' };
             }
-            await sleep(800);
+            await waitForTasksListReady(15000);
         }
 
         return { ok: false, error: '25 pages check kar liye, koi Caption task nahi mila.' };
@@ -264,7 +315,7 @@
 
     const findPaginationNextBtn = () => {
         const candidates = Array.from(document.querySelectorAll('button, a')).filter((el) => {
-            if (el.offsetParent === null) return false;
+            if (!isBtnVisible(el)) return false;
             if (el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
             if (el.classList.contains('disabled')) return false;
             const txt = (el.textContent || '').trim();
@@ -295,31 +346,55 @@
 
     const clickNextTaskFailTask = async () => {
         const findTaskFailCaptionBtn = () => {
-            const captionBtns = Array.from(document.querySelectorAll('button, a')).filter(
-                (b) => /^caption$/i.test((b.textContent || '').trim()) && !b.disabled && b.offsetParent !== null
-            );
+            const captionBtns = getVisibleCaptionButtons();
+            let scanned = 0;
             for (const btn of captionBtns) {
+                scanned++;
                 const row = findRowForCaptionBtn(btn);
                 const rowText = (row?.innerText || row?.textContent || '').replace(/\s+/g, ' ').trim();
                 if (/\btask\s*fail\b/i.test(rowText)) {
-                    return { btn, rowText: rowText.slice(0, 120) };
+                    return { btn, rowText: rowText.slice(0, 120), scanned };
                 }
             }
-            return null;
+            return { btn: null, scanned };
         };
 
+        // Always wait for API rows to finish rendering before scanning!
+        const readyInfo = await waitForTasksListReady(25000);
+        if (readyInfo.onLoginPage) {
+            return { ok: false, onLoginPage: true, error: 'Login page detected while waiting for tasks list.' };
+        }
+
+        let totalScanned = 0;
+        let pagesScanned = 0;
+
         for (let pageTry = 0; pageTry < 25; pageTry++) {
-            const hit = findTaskFailCaptionBtn();
-            if (hit) {
+            pagesScanned++;
+            let hit = findTaskFailCaptionBtn();
+            if (!hit.btn && hit.scanned === 0) {
+                await waitForTasksListReady(5000);
+                hit = findTaskFailCaptionBtn();
+            }
+            totalScanned += hit.scanned;
+
+            if (hit.btn) {
+                hit.btn.scrollIntoView({ behavior: 'instant', block: 'center' });
+                await sleep(120);
                 hit.btn.click();
                 const ok = await waitFor(() => location.pathname.includes('/workspace/label'), 20000, 300);
                 if (ok) await sleep(1200);
-                return { ok: Boolean(ok), isTaskFail: true, rowText: hit.rowText };
+                return { ok: Boolean(ok), isTaskFail: true, rowText: hit.rowText, pagesScanned, totalScanned };
             }
 
             const nextBtn = findPaginationNextBtn();
             if (!nextBtn) {
-                return { ok: false, noTaskFailLeft: true, error: 'Koi aur Task fail row nahi mila.' };
+                return {
+                    ok: false,
+                    noTaskFailLeft: true,
+                    pagesScanned,
+                    totalScanned,
+                    error: `Scanned ${pagesScanned} page(s), ${totalScanned} Caption row(s) — koi aur Task fail nahi mila.`,
+                };
             }
 
             const beforeSig = (document.body.innerText || '').slice(0, 1200);
@@ -330,12 +405,24 @@
                 250
             );
             if (!changed) {
-                return { ok: false, noTaskFailLeft: true, error: 'Saare pages check ho gaye — koi aur Task fail nahi mila.' };
+                return {
+                    ok: false,
+                    noTaskFailLeft: true,
+                    pagesScanned,
+                    totalScanned,
+                    error: `Scanned ${pagesScanned} page(s), ${totalScanned} Caption row(s) — last page reached.`,
+                };
             }
-            await sleep(800);
+            await waitForTasksListReady(15000);
         }
 
-        return { ok: false, noTaskFailLeft: true, error: '25 pages scan kiye — koi aur Task fail nahi mila.' };
+        return {
+            ok: false,
+            noTaskFailLeft: true,
+            pagesScanned,
+            totalScanned,
+            error: `25 pages (${totalScanned} rows) scan kiye — koi aur Task fail nahi mila.`,
+        };
     };
 
     const returnToTaskList = async () => {
@@ -1937,6 +2024,9 @@
                         break;
                     case 'WAIT_TASK_READY':
                         sendResponse({ ok: true, state: await waitForTaskReady(msg.timeoutMs || 45000) });
+                        break;
+                    case 'WAIT_TASKS_READY':
+                        sendResponse(await waitForTasksListReady(msg.timeoutMs || 25000));
                         break;
                     case 'CLICK_FIRST_CAPTION':
                         sendResponse(await clickFirstCaptionTask());
