@@ -100,6 +100,15 @@ const findTabs = async () => {
 };
 
 const ensureInjected = async (tabId, scriptFile) => {
+    if (scriptFile === 'labour.js') {
+        try {
+            await chrome.scripting.executeScript({
+                target: { tabId },
+                files: ['autoplay_guard.js'],
+                world: 'MAIN',
+            });
+        } catch (_) {}
+    }
     try {
         const res = await sendToTabWithTimeout(tabId, { type: 'PING' }, 5000);
         if (res && res.ok) return true;

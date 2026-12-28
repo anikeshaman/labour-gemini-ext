@@ -1,6 +1,6 @@
 {
-  "version": "1.8.6",
-  "notes": "Added standalone Keep Screen On (chrome.power) toggle button and PIN-locked Only Task Fail Fix mode.",
+  "version": "1.8.7",
+  "notes": "Fixed LABOUR runtime error (play() failed because user didn't interact with document first) via MAIN-world autoplay guard.",
   "download_url": "https://github.com/anikeshaman/labour-gemini-ext/releases/latest",
-  "zip_url": "https://github.com/anikeshaman/labour-gemini-ext/releases/download/v1.8.6/Dense_AI_v1.8.6.zip"
+  "zip_url": "https://github.com/anikeshaman/labour-gemini-ext/releases/download/v1.8.7/Dense_AI_v1.8.7.zip"
 }

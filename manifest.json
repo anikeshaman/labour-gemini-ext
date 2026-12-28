@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Dense AI",
-  "version": "1.8.6",
+  "version": "1.8.7",
   "description": "Dense AI — One-click Launch & Start auto-reviewer with Keep Screen On toggle, update alerts, auto login/switch queue, desktop alerts, QA auto-fixer, and auto New Chat rotation.",
   "icons": {
     "16": "icons/icon16.png",
@@ -28,6 +28,12 @@
     "default_title": "Dense AI"
   },
   "content_scripts": [
+    {
+      "matches": ["http://120.79.192.226/*"],
+      "js": ["autoplay_guard.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
     {
       "matches": ["http://120.79.192.226/*"],
       "js": ["labour.js"],
