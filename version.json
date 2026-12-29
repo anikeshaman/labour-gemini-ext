@@ -1,6 +1,6 @@
 {
-  "version": "2.0.0",
-  "notes": "Website login + daily access code (12:00 AM IST reset), multi-device kick + Admin alerts, per-user max_devices, kill switch, and Force Update (min_required_version).",
-  "download_url": "https://github.com/anikeshaman/labour-gemini-ext/releases/latest",
-  "zip_url": "https://github.com/anikeshaman/labour-gemini-ext/releases/download/v2.0.0/Dense_AI_v2.0.0.zip"
+  "version": "2.0.1",
+  "notes": "Admin unlimited devices + automatic code bypass, Navin 4-device limit, private Supabase Storage signed download via denseai-rater-tracker.vercel.app, and private GitHub repo.",
+  "download_url": "https://denseai-rater-tracker.vercel.app/",
+  "zip_url": ""
 }

@@ -54,7 +54,7 @@ const getPublicAuthState = () => ({
     blockCode: extAuth.blockCode || '',
     latestVersion: extAuth.latestVersion || '',
     minRequiredVersion: extAuth.minRequiredVersion || '',
-    downloadUrl: extAuth.downloadUrl || 'https://github.com/anikeshaman/labour-gemini-ext/releases/latest',
+    downloadUrl: extAuth.downloadUrl || AUTH_SITE_URL,
     hasUpdate: Boolean(extAuth.hasUpdate),
     siteUrl: AUTH_SITE_URL,
 });
@@ -102,8 +102,9 @@ const checkExtensionAccess = async (silentOnNetworkError = false) => {
         return { ok: false, code: extAuth.blockCode, error: extAuth.lastError || 'Login & Daily Code required.' };
     }
 
-    // Fast local midnight check (server also enforces this authoritatively)
-    if (extAuth.validDate && extAuth.validDate !== getIstTodayStr()) {
+    // Fast local midnight check for non-bypass users (admins/bypass never expire!)
+    const isLocalBypass = Boolean(extAuth.user && (extAuth.user.bypass_code || extAuth.user.role === 'admin'));
+    if (!isLocalBypass && extAuth.validDate && extAuth.validDate !== getIstTodayStr()) {
         extAuth.sessionToken = '';
         extAuth.lastCheckOk = false;
         extAuth.blockCode = 'EXPIRED_MIDNIGHT';
@@ -1607,6 +1608,35 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
                     lastCheckOk: false,
                     lastError: '',
                 };
+                // Auto-activate Admins / bypass users with NO daily code required & unlimited devices!
+                if (data.user?.bypass_code || data.user?.role === 'admin') {
+                    const actResp = await authPost('ext-activate', {
+                        code: 'ADMIN-BYPASS',
+                        device_id: deviceId,
+                        device_label: extAuth.deviceLabel || 'Admin',
+                        ext_version: getExtVersion(),
+                    }, extAuth.accessToken);
+                    const actData = actResp.data || {};
+                    if (actData.ok && actData.session_token) {
+                        extAuth = {
+                            ...extAuth,
+                            sessionToken: actData.session_token,
+                            validDate: actData.valid_date || getIstTodayStr(),
+                            expiresAtIst: actData.expires_at_ist || '',
+                            lastCheckOk: true,
+                            lastError: '',
+                            blockCode: '',
+                            latestVersion: actData.latest_version || extAuth.latestVersion,
+                            minRequiredVersion: actData.min_required_version || extAuth.minRequiredVersion,
+                            downloadUrl: actData.download_url || AUTH_SITE_URL,
+                        };
+                        await saveExtAuth();
+                        ensureHeartbeatRunning();
+                        await addLog(`Admin unlimited login active for ${extAuth.user.name} (no code needed)!`);
+                        sendResponse({ ok: true, extAuth: getPublicAuthState() });
+                        return;
+                    }
+                }
                 await saveExtAuth();
                 await addLog(`Logged in as ${extAuth.user.name} (${extAuth.user.email}).`);
                 sendResponse({ ok: true, extAuth: getPublicAuthState() });
