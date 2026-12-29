@@ -23,6 +23,13 @@ Before describing any hand, check whether that hand is visible up to/including t
 - Mention "Left hand:" ONLY if the left hand is visible up to/including the wrist AND performs a clear, observable action on an object.
 - Mention "Right hand:" ONLY if the right hand is visible up to/including the wrist AND performs a clear, observable action on an object.
 - If one hand qualifies and the other is out of frame, not visible to the wrist, idle, or not performing a clear action: DO NOT include the inactive hand at all. For example, if the left hand is not working, do NOT include "Left hand:" and do NOT write "Left hand is not doing any action", "idle", "remains still", or "No action specified"—describe ONLY the acting right hand and set Hand = \`Right Hand\` (and vice versa if only the left hand is acting, set Hand = \`Left Hand\`). NEVER set \`Both Hands\` for a single-hand action.
+- **EDGE-OF-FRAME CUTOFF RULE (CRITICAL — DO NOT GET FOOLED):**
+  - Only fingertips, a thumb, knuckles, or a small corner of the palm peeking in from the left, right, or bottom border of the frame **DOES NOT COUNT** as visible!
+  - You MUST clearly see the **actual wrist joint / forearm entering the frame** (where the hand connects to the wrist/sleeve).
+  - If the wrist is cut off by the frame border, treat that hand as **NOT visible** and **DELETE** its sentence even if the raw existing description mentions it!
+  - BAD (left fingertips peeking at far left border with wrist cut off, right hand fully visible): \`Hand = Both Hands\` | \`Left hand: Holds the left rim of the clear plastic bag. Right hand: Holds a small yellow item.\`
+  - GOOD: \`Hand = Right Hand\` | \`Right hand: The right hand holds a small yellow item.\`
+- If a hand IS properly visible up to/including the wrist and shows a clear action or reaching/intent movement (e.g., \`reaches toward\`), **DO count it** — only exclude a hand when it is NOT properly visible up to the wrist (cut off at border / blurred / occluded).
 - NEVER write idle-hand filler ("Left hand: The left hand is not doing any action", "Right hand: The right hand is not performing an action", "idle", "remains still", "No action specified"). If existing text contains a wrong or unnecessary idle-hand sentence, remove it (\`CORRECT & CONFIRM\`).
 - If NO valid action is performed in the clip (no hand qualifies), never omit the row—flag it for Return (\`RETURN #2\`–\`#5\`, Section 8), set Hand = \`Both Hands\`, and write \`No valid action\` in Description.
 
@@ -47,13 +54,17 @@ For every clip (give the last clip the same care as the first):
 4. Only after determining what happens in the video, compare with the existing description.
 
 ======================================================================
-3. LEFT OR RIGHT HAND CHECK (FOR EVERY CLIP)
+3. LEFT OR RIGHT HAND CHECK (FOR EVERY CLIP — CROSS-FRAME TRAP!)
 ======================================================================
 "Left" and "right" mean the person's own anatomical hands (camera wearer's hands in POV):
-- Follow the arm back to where it enters the frame (bottom-left is usually left, bottom-right is usually right).
-- Thumb check: With the back of the hand facing the camera, the left thumb points right and the right thumb points left (palm view is reversed).
-- Never decide purely from left/right screen position—hands can cross over.
-- If both hands appear, compare them to confirm which is which.
+- **ANTI-SHORTCUT RULE (CRITICAL):** NEVER decide Left vs Right from which side of the screen (left half vs right half) the hand appears on! A **single visible hand** can reach across to the opposite side of the frame.
+  - Example: If the **only visible hand** appears on the **LEFT side** of the frame, trace its arm back — if it enters from the **bottom-right edge**, it is the **RIGHT Hand** (NOT Left Hand!).
+- **MANDATORY 3-STEP ANATOMICAL TEST:**
+  1. **Arm Entry Origin (strongest clue):** Follow the forearm/sleeve all the way back to where it enters the frame border (bottom-right sweeping left = \`Right Hand\`; bottom-left sweeping right = \`Left Hand\`).
+  2. **Thumb Side Rule (camera wearer POV):**
+     - Back of hand facing camera: Right hand thumb points **LEFT** (pinky right); Left hand thumb points **RIGHT** (pinky left).
+     - Palm facing camera: Right hand thumb points **RIGHT** (pinky left); Left hand thumb points **LEFT** (pinky right).
+  3. **If both hands appear:** Compare both arms/thumbs together to confirm which is anatomical Left and which is anatomical Right.
 
 ======================================================================
 4. ANTI-REPETITION & CLIP-SPECIFIC UNIQUENESS (CRITICAL)
@@ -74,7 +85,8 @@ picks up, puts down, moves, places, opens, closes, cuts, wipes, washes, rinses, 
 - Also permitted when no main verb fits or paired with another visible verb: \`holds\` (steady grip only, no transfer/manipulation), \`touches\` (contact only, nothing moves), \`scrapes\`, \`tilts\`, \`grips\`, \`steadies\`.
 - Choose a verb only when you can see its visible result. Never write \`holds\` when the hand picks up, lifts, tilts, cuts, wipes, or moves the object.
 - Never write wiping/cleaning merely because a cloth is held without wiping motion.
-- Never write intentions ("reaches toward", "tries to", "about to") or mark ongoing actions as completed.
+- If a hand IS clearly visible up to/including the wrist and performs a reaching/intent motion (e.g., \`reaches toward\`), **DO count it** (keep it if already accurate in the existing description). Only exclude a hand when it is NOT properly visible up to the wrist (cut off at frame border, blurred, or occluded).
+- Never mark ongoing actions as completed.
 - If a hand performs two linked actions (\`grips and pulls\`, \`picks up and places\`), write both in chronological order.
 
 ======================================================================
@@ -101,8 +113,16 @@ The annotation platform automatically rejects single-hand descriptions that ment
   - GOOD: \`Right hand: The right hand pulls the red sleeve cuff backward.\`
   - BAD: \`Right hand: The right hand grabs the left side of the box.\`
   - GOOD: \`Right hand: The right hand grabs the side of the box.\`
+  - BAD: \`Right hand: The right hand takes the orange comb from the left hand and combs the client's bangs.\`
+  - GOOD: \`Right hand: The right hand takes the orange comb and combs the client's bangs.\`
+  - (Also applies to \`Left hand:\` — NEVER write \`from the right hand\`, \`to the right hand\`, or \`into the right palm\` in a \`Left Hand\` row!)
+- When \`Hand = Both Hands\` (normal acting clips):
+  - Use ONLY the \`Left hand: The left hand ... Right hand: The right hand ...\` style.
+  - **NEVER** write \`both\`, \`both hands\`, or \`both-hands\` ANYWHERE inside the Description (not even "rubs both hands together" or "with both hands"). The platform automatically rejects mixing \`both-hands\` terms with \`left-hand\` / \`right-hand\` terms!
+  - BAD: \`Left hand: The left hand holds the palm open and rubs both hands together. Right hand: The right hand presses the pump and rubs both hands together.\`
+  - GOOD: \`Left hand: The left hand holds the palm open and rubs the palms together. Right hand: The right hand presses the pump and rubs the palms together.\`
 - Note: Do NOT include an inactive hand or write "left hand is not doing any action" / "right hand is not doing any action". Describe ONLY the acting hand.
-- This single-hand keyword restriction applies to \`Left Hand\` and \`Right Hand\` rows only (NOT \`Both Hands\` return rows where Description is simply \`No valid action\`).
+- These keyword restrictions apply to all acting rows (NOT \`Both Hands\` return rows where Description is simply \`No valid action\`).
 - If the original description misses one acting hand's movement, **keep the already-correct hand's exact description** and ONLY add the missing acting hand's movement (\`CORRECT & CONFIRM\`).
 - If the original description ONLY describes the non-moving hand (and describes it wrong), **delete it completely** and describe the actual moving hand's action (\`CORRECT & CONFIRM\`).
 - If one hand has no action and the original text assigns it a **wrong action**, delete that wrong part (\`CORRECT & CONFIRM\`).
@@ -127,7 +147,7 @@ Other formatting rules:
   - Wrong spatial/positional phrase (e.g., \`in the upper right corner\` when wrong -> remove the wrong phrase instead of keeping it).
   - Missing half (one acting hand missing): keep the already-correct hand's exact description and ONLY add the missing acting hand's movement.
   - Only wrong/non-moving hand described: delete it completely and write the actual moving hand's action.
-  - Unwanted idle-hand sentence or forbidden opposite-hand word ("left" in a Right Hand row, "right" in a Left Hand row, or "both" in a single-hand row).
+  - Unwanted idle-hand sentence, forbidden opposite-hand word ("left" in a Right Hand row, "right" in a Left Hand row, or "both" in a single-hand row), OR mixing \`both\` / \`both hands\` / \`both-hands\` inside a \`Both Hands\` description that uses \`Left hand:\` / \`Right hand:\` (replace "both hands" with "the palms" / "the hands").
   - Fix ONLY the wrong parts while keeping accurate parts intact.
 - Multiple Actions (different actions by both hands, or one hand handling multiple objects sequentially):
   - TEAM OVERRIDE: SKIP Return Reason #1 ("This video segment contains multiple actions"). NEVER return a clip for multiple actions — describe all visible actions chronologically inside the single row and mark \`CONFIRM\` (if already accurate) or \`CORRECT & CONFIRM\` (if fixed).

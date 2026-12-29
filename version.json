@@ -1,6 +1,6 @@
 {
-  "version": "2.0.1",
-  "notes": "Admin unlimited devices + automatic code bypass, Navin 4-device limit, private Supabase Storage signed download via denseai-rater-tracker.vercel.app, and private GitHub repo.",
+  "version": "2.0.2",
+  "notes": "Updated Master Prompt (Edge-of-Frame Cutoff, Cross-Frame Left/Right 3-step test, Both-Hands no-both rule) and simplified Only Task Fail Fix Phase 2 to Submit labels -> Back.",
   "download_url": "https://denseai-rater-tracker.vercel.app/",
   "zip_url": ""
 }

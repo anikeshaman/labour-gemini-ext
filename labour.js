@@ -1477,116 +1477,38 @@
         return badgeNodes.some((b) => /\b(returned|rejected)\b/i.test((b.textContent || '').trim()));
     };
 
-    const fastSubmitWithoutGemini = async ({ prevTaskId, prevFirstClipSig, timeoutMs = 25000 } = {}) => {
-        const submitNextRe = /^Submit\s*&\s*Next$/i;
+    const fastSubmitWithoutGemini = async ({ prevTaskId } = {}) => {
         const submitLabelsRe = /^Submit\s+labels$/i;
         const backRe = /^[<\u2039\u2190\s]*Back$/i;
 
-        // 1. Direct Submit & Next if already enabled
-        let subNextBtn = await waitFor(() => findEnabledButton(submitNextRe), 2500, 100);
-        if (subNextBtn) {
-            subNextBtn.click();
-            const exitRes = await waitForTaskExit(prevTaskId, prevFirstClipSig, timeoutMs);
-            if (exitRes.ok) return { ...exitRes, method: 'Submit & Next (direct)', reconfirmed: 0, skippedReturned: 0 };
-        }
-
-        // 2. Unlock & re-confirm non-returned clips ONLY (leave Returned clips 100% untouched!)
-        const cards = Array.from(document.querySelectorAll('.action-list .action-card, .action-card'));
-        let reconfirmed = 0;
-        let skippedReturned = 0;
-
-        for (const card of cards) {
-            if (isStrictlyReturnedCard(card)) {
-                skippedReturned++;
-                continue;
-            }
-
-            card.scrollIntoView({ behavior: 'instant', block: 'center' });
-            const actionsBox = await selectCard(card);
-            if (!actionsBox) continue;
-
-            // Double-check after selecting in case return state renders on expand
-            if (isStrictlyReturnedCard(card)) {
-                skippedReturned++;
-                continue;
-            }
-
-            // If confirmed, Cancel Confirm -> Confirm to re-validate
-            if (card.classList.contains('confirmed')) {
-                const cancelBtn = await waitFor(() => getCancelConfirmBtn(card), 1200, 40);
-                if (cancelBtn) {
-                    cancelBtn.click();
-                    const unlocked = await waitFor(() => !card.classList.contains('confirmed'), 3000, 50);
-                    if (!unlocked) continue;
-                    await sleep(60);
-                }
-            }
-
-            // Click Confirm on unlocked / pending card (skip if Return panel is open)
-            if (card.querySelector('.action-return-panel')) {
-                skippedReturned++;
-                continue;
-            }
-
-            const readyConfirm = await waitFor(() => {
-                const { confirmBtn } = getCardActionButtons(card);
-                return confirmBtn && !confirmBtn.disabled ? confirmBtn : null;
-            }, 1500, 40);
-
-            if (readyConfirm) {
-                readyConfirm.click();
-                const confirmedOk = await waitFor(() => card.classList.contains('confirmed'), 3000, 50);
-                if (confirmedOk) reconfirmed++;
-                await sleep(70);
-            }
-        }
-
-        // 3. Retry Submit & Next after re-confirming
-        subNextBtn = await waitFor(() => findEnabledButton(submitNextRe), 4000, 100);
-        if (subNextBtn) {
-            subNextBtn.click();
-            const exitRes = await waitForTaskExit(prevTaskId, prevFirstClipSig, timeoutMs);
-            if (exitRes.ok) {
-                return {
-                    ...exitRes,
-                    method: `Submit & Next (re-confirmed ${reconfirmed})`,
-                    reconfirmed,
-                    skippedReturned,
-                };
-            }
-        }
-
-        // 4. Fallback: Submit labels -> < Back
-        const subLabelsBtn = await waitFor(() => findEnabledButton(submitLabelsRe), 3000, 100);
+        // Phase 2 exact flow: open task -> click Submit labels -> click < Back -> repeat
+        const subLabelsBtn = await waitFor(() => findEnabledButton(submitLabelsRe), 5000, 100);
         if (!subLabelsBtn) {
-            return {
-                ok: false,
-                error: `Submit & Next aur Submit labels dono disabled hain (reconfirmed=${reconfirmed}, returnedSkipped=${skippedReturned}).`,
-            };
+            return { ok: false, error: 'Submit labels button nahi mila ya disabled hai.' };
         }
 
-        toast(`Submit & Next disabled — Submit labels → Back... (reconfirmed=${reconfirmed})`, true, 4500);
+        toast('Phase 2: Submit labels → Back...', false, 3000);
         subLabelsBtn.click();
-        await sleep(1400);
+        await sleep(1200);
 
         if (!location.pathname.includes('/workspace/label')) {
-            return { ok: true, returnedToList: true, method: 'Submit labels', reconfirmed, skippedReturned };
+            return { ok: true, returnedToList: true, method: 'Submit labels', reconfirmed: 0, skippedReturned: 0 };
         }
         const stAfter = getTaskState();
-        if (stAfter.taskId !== prevTaskId && !stAfter.loading) {
-            await sleep(600);
-            return { ok: true, returnedToList: false, method: 'Submit labels (auto next)', reconfirmed, skippedReturned };
+        if (prevTaskId && stAfter.taskId !== prevTaskId && !stAfter.loading) {
+            await sleep(500);
+            return { ok: true, returnedToList: false, method: 'Submit labels (auto next)', reconfirmed: 0, skippedReturned: 0 };
         }
 
-        const backBtn = await waitFor(() => findEnabledButton(backRe), 4000, 100);
+        const backBtn = await waitFor(() => findEnabledButton(backRe), 5000, 100);
         if (!backBtn) {
             return { ok: false, error: 'Submit labels click kiya par < Back button nahi mila.' };
         }
         backBtn.click();
         const backOk = await waitFor(() => !location.pathname.includes('/workspace/label'), 15000, 250);
         if (backOk) {
-            await sleep(800);
-            return { ok: true, returnedToList: true, method: 'Submit labels → Back', reconfirmed, skippedReturned };
+            await sleep(700);
+            return { ok: true, returnedToList: true, method: 'Submit labels → Back', reconfirmed: 0, skippedReturned: 0 };
         }
         return { ok: false, error: 'Submit labels → Back ke baad tasks list par wapas nahi aaya.' };
     };
