@@ -3,7 +3,204 @@ importScripts('master_prompt.js');
 const LABOUR_HOST = '120.79.192.226';
 const GEMINI_HOST = 'gemini.google.com';
 const CHUNK_SIZE = 2 * 1024 * 1024; // 2 MB chunks (well below Chrome's 64 MB message limit)
+const AUTH_SITE_URL = 'https://denseai-rater-tracker.vercel.app';
+const AUTH_API_BASE = `${AUTH_SITE_URL}/api`;
 const TASK_FAIL_PIN_SHA256 = '253902860d09d7bb700c9a5d74a26cf406399d3a439551adac742ca1fe9ea91c';
+
+let deviceId = '';
+let extAuth = {
+    accessToken: '',
+    refreshToken: '',
+    user: null,
+    sessionToken: '',
+    validDate: '',
+    expiresAtIst: '',
+    deviceLabel: '',
+    lastCheckOk: false,
+    lastError: '',
+    blockCode: '',
+    latestVersion: '',
+    minRequiredVersion: '',
+    downloadUrl: `${AUTH_SITE_URL}/`,
+    hasUpdate: false,
+};
+let heartbeatTimer = null;
+
+const getExtVersion = () => {
+    try {
+        return chrome.runtime.getManifest().version || '2.0.0';
+    } catch (_) {
+        return '2.0.0';
+    }
+};
+
+const getIstTodayStr = () =>
+    new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+
+const saveExtAuth = async () => {
+    await chrome.storage.local.set({ extAuth, deviceId }).catch(() => {});
+};
+
+const getPublicAuthState = () => ({
+    loggedIn: Boolean(extAuth.accessToken && extAuth.user),
+    activated: Boolean(extAuth.accessToken && extAuth.sessionToken && extAuth.validDate === getIstTodayStr() && !extAuth.blockCode),
+    user: extAuth.user ? { name: extAuth.user.name, email: extAuth.user.email, role: extAuth.user.role, max_devices: extAuth.user.max_devices } : null,
+    deviceIdShort: deviceId ? deviceId.slice(0, 10) : '',
+    deviceLabel: extAuth.deviceLabel || '',
+    validDate: extAuth.validDate || '',
+    expiresAtIst: extAuth.expiresAtIst || '',
+    lastCheckOk: Boolean(extAuth.lastCheckOk),
+    lastError: extAuth.lastError || '',
+    blockCode: extAuth.blockCode || '',
+    latestVersion: extAuth.latestVersion || '',
+    minRequiredVersion: extAuth.minRequiredVersion || '',
+    downloadUrl: extAuth.downloadUrl || 'https://github.com/anikeshaman/labour-gemini-ext/releases/latest',
+    hasUpdate: Boolean(extAuth.hasUpdate),
+    siteUrl: AUTH_SITE_URL,
+});
+
+const authPost = async (endpoint, body, accessToken = '') => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new Error('Auth server timeout (15s)')), 15000);
+    try {
+        const headers = { 'Content-Type': 'application/json' };
+        if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+        const res = await fetch(`${AUTH_API_BASE}/${endpoint}`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(body || {}),
+            signal: controller.signal,
+        });
+        const data = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
+        return { httpStatus: res.status, data };
+    } finally {
+        clearTimeout(timer);
+    }
+};
+
+const refreshAuthTokenIfNeeded = async () => {
+    if (!extAuth.refreshToken) return false;
+    try {
+        const { httpStatus, data } = await authPost('ext-login', {
+            mode: 'refresh',
+            refresh_token: extAuth.refreshToken,
+        });
+        if (httpStatus === 200 && data && data.ok && data.access_token) {
+            extAuth.accessToken = data.access_token;
+            if (data.refresh_token) extAuth.refreshToken = data.refresh_token;
+            await saveExtAuth();
+            return true;
+        }
+    } catch (_) {}
+    return false;
+};
+
+const checkExtensionAccess = async (silentOnNetworkError = false) => {
+    if (!extAuth.accessToken || !extAuth.sessionToken) {
+        extAuth.lastCheckOk = false;
+        if (!extAuth.blockCode) extAuth.blockCode = extAuth.accessToken ? 'NEED_CODE' : 'NEED_LOGIN';
+        return { ok: false, code: extAuth.blockCode, error: extAuth.lastError || 'Login & Daily Code required.' };
+    }
+
+    // Fast local midnight check (server also enforces this authoritatively)
+    if (extAuth.validDate && extAuth.validDate !== getIstTodayStr()) {
+        extAuth.sessionToken = '';
+        extAuth.lastCheckOk = false;
+        extAuth.blockCode = 'EXPIRED_MIDNIGHT';
+        extAuth.lastError = 'Daily code expired (12:00 AM IST). Enter today\'s new code from dashboard.';
+        await saveExtAuth();
+        return { ok: false, code: 'EXPIRED_MIDNIGHT', error: extAuth.lastError };
+    }
+
+    try {
+        let resp = await authPost('ext-heartbeat', {
+            session_token: extAuth.sessionToken,
+            device_id: deviceId,
+            ext_version: getExtVersion(),
+        }, extAuth.accessToken);
+
+        if (resp.httpStatus === 401 || resp.data?.code === 'UNAUTHORIZED') {
+            const refreshed = await refreshAuthTokenIfNeeded();
+            if (refreshed) {
+                resp = await authPost('ext-heartbeat', {
+                    session_token: extAuth.sessionToken,
+                    device_id: deviceId,
+                    ext_version: getExtVersion(),
+                }, extAuth.accessToken);
+            }
+        }
+
+        const data = resp.data || {};
+        if (data.latest_version) extAuth.latestVersion = data.latest_version;
+        if (data.min_required_version) extAuth.minRequiredVersion = data.min_required_version;
+        if (data.download_url) extAuth.downloadUrl = data.download_url;
+        if (typeof data.has_update === 'boolean') extAuth.hasUpdate = data.has_update;
+
+        if (data.ok) {
+            extAuth.lastCheckOk = true;
+            extAuth.lastError = '';
+            extAuth.blockCode = '';
+            if (data.valid_date) extAuth.validDate = data.valid_date;
+            if (data.expires_at_ist) extAuth.expiresAtIst = data.expires_at_ist;
+            await saveExtAuth();
+            if (data.has_update && data.latest_version) {
+                updateInfo = {
+                    hasUpdate: true,
+                    latestVersion: data.latest_version,
+                    notes: 'New update available!',
+                    downloadUrl: data.download_url || updateInfo.downloadUrl,
+                    checkedAt: Date.now(),
+                };
+            }
+            return { ok: true };
+        }
+
+        const code = data.code || 'ACCESS_DENIED';
+        extAuth.lastCheckOk = false;
+        extAuth.blockCode = code;
+        extAuth.lastError = data.error || 'Access denied by server.';
+
+        if (['SESSION_KICKED', 'EXPIRED_MIDNIGHT', 'DEVICE_MISMATCH', 'INVALID_SESSION', 'CODE_REVOKED'].includes(code)) {
+            extAuth.sessionToken = '';
+        }
+        if (['USER_REMOVED', 'REFRESH_FAILED'].includes(code)) {
+            extAuth.accessToken = '';
+            extAuth.refreshToken = '';
+            extAuth.sessionToken = '';
+            extAuth.user = null;
+        }
+        await saveExtAuth();
+
+        if (isRunning) {
+            pauseRequested = true;
+            await addLog(`AUTH LOCK (${code}): ${extAuth.lastError}`);
+            await notifyUser('Dense AI Access Locked', extAuth.lastError, 2);
+        }
+        return { ok: false, code, error: extAuth.lastError };
+    } catch (err) {
+        if (silentOnNetworkError && extAuth.lastCheckOk) {
+            return { ok: true, offlineGrace: true };
+        }
+        return { ok: false, code: 'NETWORK_ERROR', error: `License server unreachable: ${err?.message || err}` };
+    }
+};
+
+const ensureHeartbeatRunning = () => {
+    if (heartbeatTimer) return;
+    heartbeatTimer = setInterval(() => {
+        if (extAuth.accessToken && extAuth.sessionToken) {
+            checkExtensionAccess(true).catch(() => {});
+        }
+    }, 60000);
+};
+
+const requireAuthorizedOrFail = async () => {
+    const authRes = await checkExtensionAccess(false);
+    if (!authRes.ok) {
+        throw new Error(authRes.error || 'Login and enter today\'s access code first.');
+    }
+    return true;
+};
 
 const sha256Hex = async (text) => {
     const buf = new TextEncoder().encode(String(text || ''));
@@ -645,14 +842,27 @@ const checkForUpdates = async (force = false) => {
 };
 
 const restoreState = async () => {
-    const res = await chrome.storage.local.get(['stats', 'runtimeLogs', 'checkpoint', 'accountQueue', 'updateInfo', 'keepAwakeEnabled']);
+    const res = await chrome.storage.local.get(['stats', 'runtimeLogs', 'checkpoint', 'accountQueue', 'updateInfo', 'keepAwakeEnabled', 'deviceId', 'extAuth']);
     if (res.stats) stats = { ...stats, ...res.stats };
     if (Array.isArray(res.runtimeLogs)) runtimeLogs = res.runtimeLogs;
     if (res.checkpoint) checkpoint = res.checkpoint;
     if (Array.isArray(res.accountQueue)) accountQueue = res.accountQueue;
     if (res.updateInfo) updateInfo = res.updateInfo;
+    if (res.deviceId && typeof res.deviceId === 'string') {
+        deviceId = res.deviceId;
+    } else {
+        deviceId = (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}_${Math.random().toString(36).slice(2, 12)}`);
+        await chrome.storage.local.set({ deviceId }).catch(() => {});
+    }
+    if (res.extAuth && typeof res.extAuth === 'object') {
+        extAuth = { ...extAuth, ...res.extAuth };
+    }
     keepAwakeEnabled = Boolean(res.keepAwakeEnabled);
     applyKeepAwake(keepAwakeEnabled);
+    ensureHeartbeatRunning();
+    if (extAuth.accessToken && extAuth.sessionToken) {
+        checkExtensionAccess(true).catch(() => {});
+    }
     checkForUpdates(false).catch(() => {});
 
     // Recover cleanly if MV3 service worker was terminated/restarted while running
@@ -874,6 +1084,15 @@ const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch =
         };
 
         while (!stopRequested && !pauseRequested) {
+            // Re-verify daily code, single-device session, kill switch & force-update before EVERY task!
+            const taskAuth = await checkExtensionAccess(true);
+            if (!taskAuth.ok) {
+                await addLog(`Stopped — Auth check failed (${taskAuth.code}): ${taskAuth.error}`);
+                await setStats({ status: 'paused', message: taskAuth.error });
+                await setLabourBadge(labourTab.id, '🔒 Auth Required', '#b91c1c', false);
+                await notifyUser('Dense AI Access Locked', taskAuth.error, 2);
+                break;
+            }
             if (maxTasks > 0 && doneCount >= maxTasks) {
                 await clearCheckpoint();
                 await addLog(`Done! ${doneCount} task(s) complete.`);
@@ -1359,6 +1578,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
                     ok: true,
                     isRunning,
                     keepAwakeEnabled,
+                    extAuth: getPublicAuthState(),
                     stats,
                     runtimeLogs,
                     hasCheckpoint: Boolean(checkpoint),
@@ -1366,6 +1586,107 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
                     accounts: getMaskedAccounts(),
                     updateInfo,
                 });
+                return;
+            }
+            if (msg.type === 'EXT_LOGIN') {
+                const email = String(msg.email || '').trim().toLowerCase();
+                const password = String(msg.password || '');
+                const { data } = await authPost('ext-login', { email, password });
+                if (!data || !data.ok || !data.access_token) {
+                    sendResponse({ ok: false, error: data?.error || 'Login failed.' });
+                    return;
+                }
+                extAuth = {
+                    ...extAuth,
+                    accessToken: data.access_token,
+                    refreshToken: data.refresh_token || '',
+                    user: data.user || { email, name: email.split('@')[0] },
+                    sessionToken: '',
+                    validDate: '',
+                    blockCode: 'NEED_CODE',
+                    lastCheckOk: false,
+                    lastError: '',
+                };
+                await saveExtAuth();
+                await addLog(`Logged in as ${extAuth.user.name} (${extAuth.user.email}).`);
+                sendResponse({ ok: true, extAuth: getPublicAuthState() });
+                return;
+            }
+            if (msg.type === 'EXT_ACTIVATE') {
+                if (!extAuth.accessToken) {
+                    sendResponse({ ok: false, error: 'Please login with website email & password first.' });
+                    return;
+                }
+                const code = String(msg.code || '').trim();
+                const label = String(msg.deviceLabel || extAuth.deviceLabel || '').trim().slice(0, 60);
+                let resp = await authPost('ext-activate', {
+                    code,
+                    device_id: deviceId,
+                    device_label: label,
+                    ext_version: getExtVersion(),
+                }, extAuth.accessToken);
+                if (resp.httpStatus === 401 || resp.data?.code === 'UNAUTHORIZED') {
+                    const refreshed = await refreshAuthTokenIfNeeded();
+                    if (refreshed) {
+                        resp = await authPost('ext-activate', {
+                            code,
+                            device_id: deviceId,
+                            device_label: label,
+                            ext_version: getExtVersion(),
+                        }, extAuth.accessToken);
+                    }
+                }
+                const data = resp.data || {};
+                if (data.latest_version) extAuth.latestVersion = data.latest_version;
+                if (data.min_required_version) extAuth.minRequiredVersion = data.min_required_version;
+                if (data.download_url) extAuth.downloadUrl = data.download_url;
+                if (!data.ok) {
+                    extAuth.lastCheckOk = false;
+                    extAuth.blockCode = data.code || 'ACTIVATE_FAILED';
+                    extAuth.lastError = data.error || 'Code activation failed.';
+                    await saveExtAuth();
+                    sendResponse({ ok: false, code: data.code, error: extAuth.lastError, extAuth: getPublicAuthState() });
+                    return;
+                }
+                extAuth = {
+                    ...extAuth,
+                    sessionToken: data.session_token,
+                    validDate: data.valid_date || getIstTodayStr(),
+                    expiresAtIst: data.expires_at_ist || '',
+                    deviceLabel: label,
+                    lastCheckOk: true,
+                    lastError: '',
+                    blockCode: '',
+                    hasUpdate: Boolean(data.has_update),
+                };
+                await saveExtAuth();
+                ensureHeartbeatRunning();
+                await addLog(`Daily code activated for ${extAuth.validDate} (Profile: ${deviceId.slice(0, 10)})!`);
+                sendResponse({ ok: true, extAuth: getPublicAuthState() });
+                return;
+            }
+            if (msg.type === 'EXT_CHECK_ACCESS') {
+                const res = await checkExtensionAccess(false);
+                sendResponse({ ...res, extAuth: getPublicAuthState() });
+                return;
+            }
+            if (msg.type === 'EXT_LOGOUT') {
+                if (isRunning) pauseRequested = true;
+                extAuth = {
+                    ...extAuth,
+                    accessToken: '',
+                    refreshToken: '',
+                    user: null,
+                    sessionToken: '',
+                    validDate: '',
+                    expiresAtIst: '',
+                    lastCheckOk: false,
+                    lastError: '',
+                    blockCode: 'NEED_LOGIN',
+                };
+                await saveExtAuth();
+                await addLog('Logged out of Dense AI account.');
+                sendResponse({ ok: true, extAuth: getPublicAuthState() });
                 return;
             }
             if (msg.type === 'TOGGLE_KEEP_AWAKE') {
@@ -1423,6 +1744,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
                 return;
             }
             if (msg.type === 'START_BOT') {
+                await requireAuthorizedOrFail();
                 if (!isRunning) {
                     runLoop(typeof msg.overrideMaxTasks === 'number' ? msg.overrideMaxTasks : null, false, false);
                 }
@@ -1430,6 +1752,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
                 return;
             }
             if (msg.type === 'AUTO_LAUNCH_START') {
+                await requireAuthorizedOrFail();
                 if (!isRunning) {
                     runLoop(null, false, true);
                 }
@@ -1437,6 +1760,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
                 return;
             }
             if (msg.type === 'START_TASK_FAIL_MODE') {
+                await requireAuthorizedOrFail();
                 const pinHash = await sha256Hex(msg.pin || '');
                 if (pinHash !== TASK_FAIL_PIN_SHA256) {
                     sendResponse({ ok: false, error: 'Wrong 4-digit PIN!' });
@@ -1449,6 +1773,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
                 return;
             }
             if (msg.type === 'RESUME_BOT') {
+                await requireAuthorizedOrFail();
                 if (!isRunning) {
                     runLoop(null, true, false);
                 }

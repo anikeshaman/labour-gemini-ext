@@ -82,8 +82,58 @@ const renderStatus = async () => {
     try {
         const res = await chrome.runtime.sendMessage({ type: 'GET_STATUS' });
         if (!res || !res.ok) return;
-        const { isRunning, keepAwakeEnabled, stats, runtimeLogs, hasCheckpoint, checkpointSummary, accounts, updateInfo } = res;
+        const { isRunning, keepAwakeEnabled, extAuth, stats, runtimeLogs, hasCheckpoint, checkpointSummary, accounts, updateInfo } = res;
         renderAccounts(accounts);
+
+        try {
+            el('extVer').textContent = `v${chrome.runtime.getManifest().version}`;
+        } catch (_) {}
+
+        const authGate = el('authGate');
+        const appMain = el('appMain');
+        const gateOutdated = el('gateOutdated');
+        const gateLogin = el('gateLogin');
+        const gateCode = el('gateCode');
+
+        if (extAuth && extAuth.blockCode === 'OUTDATED_VERSION') {
+            authGate.style.display = 'block';
+            appMain.style.display = 'none';
+            gateOutdated.style.display = 'flex';
+            gateLogin.style.display = 'none';
+            gateCode.style.display = 'none';
+            el('gateOutdatedMsg').textContent =
+                extAuth.lastError || `Version outdated! Install v${extAuth.latestVersion || 'latest'} to continue.`;
+            el('gateDownloadLink').href = extAuth.downloadUrl || 'https://github.com/anikeshaman/labour-gemini-ext/releases/latest';
+        } else if (!extAuth || !extAuth.loggedIn) {
+            authGate.style.display = 'block';
+            appMain.style.display = 'none';
+            gateOutdated.style.display = 'none';
+            gateLogin.style.display = 'flex';
+            gateCode.style.display = 'none';
+        } else if (!extAuth.activated) {
+            authGate.style.display = 'block';
+            appMain.style.display = 'none';
+            gateOutdated.style.display = 'none';
+            gateLogin.style.display = 'none';
+            gateCode.style.display = 'flex';
+            el('codeUserName').textContent = extAuth.user?.name || extAuth.user?.email || '-';
+            el('codeDeviceId').textContent = extAuth.deviceIdShort || '-';
+            if (extAuth.deviceLabel && !el('deviceLabelInput').value) {
+                el('deviceLabelInput').value = extAuth.deviceLabel;
+            }
+            const errBox = el('codeBannerErr');
+            if (extAuth.lastError && extAuth.blockCode !== 'NEED_CODE') {
+                errBox.textContent = extAuth.lastError;
+                errBox.style.display = 'block';
+            } else {
+                errBox.style.display = 'none';
+            }
+        } else {
+            authGate.style.display = 'none';
+            appMain.style.display = 'block';
+            const labelTxt = extAuth.deviceLabel || extAuth.deviceIdShort || '';
+            el('accountBarInfo').textContent = `👤 ${extAuth.user?.name || '-'} • ${extAuth.validDate || ''}${labelTxt ? ` • ${labelTxt}` : ''}`;
+        }
 
         const awakeBtn = el('btnKeepAwake');
         if (awakeBtn) {
@@ -303,6 +353,85 @@ el('btnResetAcc').addEventListener('click', async () => {
 ['optAutoActions', 'optAutoNext', 'optSkipEmpty', 'optAutoRotate', 'optRotateEvery', 'optAutoSwitch', 'optAlerts'].forEach((id) => {
     el(id).addEventListener('change', saveSettings);
 });
+
+const doExtLogin = async () => {
+    const email = el('loginEmail').value.trim();
+    const password = el('loginPass').value;
+    const errEl = el('loginErr');
+    errEl.style.display = 'none';
+    if (!email || !password) {
+        errEl.textContent = 'Enter email and password.';
+        errEl.style.display = 'block';
+        return;
+    }
+    el('btnLogin').disabled = true;
+    el('btnLogin').textContent = 'Signing in...';
+    try {
+        const res = await chrome.runtime.sendMessage({ type: 'EXT_LOGIN', email, password });
+        if (!res || !res.ok) {
+            errEl.textContent = res?.error || 'Login failed.';
+            errEl.style.display = 'block';
+            return;
+        }
+        el('loginPass').value = '';
+    } catch (e) {
+        errEl.textContent = String(e?.message || e);
+        errEl.style.display = 'block';
+    } finally {
+        el('btnLogin').disabled = false;
+        el('btnLogin').textContent = 'Sign In';
+        renderStatus();
+    }
+};
+
+const doExtActivate = async () => {
+    const code = el('dailyCodeInput').value.trim();
+    const deviceLabel = el('deviceLabelInput').value.trim();
+    const errEl = el('codeBannerErr');
+    errEl.style.display = 'none';
+    if (!code) {
+        errEl.textContent = "Enter today's code from your Rater Dashboard.";
+        errEl.style.display = 'block';
+        return;
+    }
+    el('btnActivateCode').disabled = true;
+    el('btnActivateCode').textContent = 'Activating...';
+    try {
+        const res = await chrome.runtime.sendMessage({ type: 'EXT_ACTIVATE', code, deviceLabel });
+        if (!res || !res.ok) {
+            errEl.textContent = res?.error || 'Activation failed.';
+            errEl.style.display = 'block';
+            return;
+        }
+        el('dailyCodeInput').value = '';
+    } catch (e) {
+        errEl.textContent = String(e?.message || e);
+        errEl.style.display = 'block';
+    } finally {
+        el('btnActivateCode').disabled = false;
+        el('btnActivateCode').textContent = 'Activate for Today';
+        renderStatus();
+    }
+};
+
+const doExtLogout = async () => {
+    await chrome.runtime.sendMessage({ type: 'EXT_LOGOUT' });
+    renderStatus();
+};
+
+const doExtRecheck = async () => {
+    await chrome.runtime.sendMessage({ type: 'EXT_CHECK_ACCESS' });
+    renderStatus();
+};
+
+el('btnLogin').addEventListener('click', doExtLogin);
+el('loginPass').addEventListener('keydown', (e) => { if (e.key === 'Enter') doExtLogin(); });
+el('btnActivateCode').addEventListener('click', doExtActivate);
+el('dailyCodeInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') doExtActivate(); });
+el('btnCodeLogout').addEventListener('click', doExtLogout);
+el('btnExtLogout').addEventListener('click', doExtLogout);
+el('btnGateRecheck1').addEventListener('click', doExtRecheck);
+el('btnGateRecheck2').addEventListener('click', doExtRecheck);
 
 loadSettings();
 renderStatus();

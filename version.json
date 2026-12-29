@@ -1,6 +1,6 @@
 {
-  "version": "1.8.8",
-  "notes": "Fixed Only Task Fail Fix Phase 2 prematurely reporting No more Caption tasks while the task list API was still loading; added WAIT_TASKS_READY, scrollIntoView, empty-task handling, and detailed scan logs.",
+  "version": "2.0.0",
+  "notes": "Website login + daily access code (12:00 AM IST reset), multi-device kick + Admin alerts, per-user max_devices, kill switch, and Force Update (min_required_version).",
   "download_url": "https://github.com/anikeshaman/labour-gemini-ext/releases/latest",
-  "zip_url": "https://github.com/anikeshaman/labour-gemini-ext/releases/download/v1.8.8/Dense_AI_v1.8.8.zip"
+  "zip_url": "https://github.com/anikeshaman/labour-gemini-ext/releases/download/v2.0.0/Dense_AI_v2.0.0.zip"
 }

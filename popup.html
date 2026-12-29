@@ -12,7 +12,7 @@
       <div>
         <h1>Dense AI</h1>
         <p class="sub">
-          <span id="extVer">v1.8.8</span> • <button id="btnCheckUpdate" class="link-btn">Check update</button>
+          <span id="extVer">v2.0.0</span> • <button id="btnCheckUpdate" class="link-btn">Check update</button>
         </p>
       </div>
     </div>
@@ -23,6 +23,46 @@
     <span id="updateText">New update available!</span>
     <a id="updateLink" href="https://github.com/anikeshaman/labour-gemini-ext/releases/latest" target="_blank" rel="noopener">Update</a>
   </section>
+
+  <!-- AUTH / FORCE-UPDATE GATE -->
+  <section id="authGate" class="auth-gate" style="display:none;">
+    <div id="gateOutdated" class="gate-card gate-danger" style="display:none;">
+      <h3>⚠️ Update Required</h3>
+      <p id="gateOutdatedMsg" class="gate-sub">A newer version is required to continue.</p>
+      <a id="gateDownloadLink" class="btn hero" style="display:block;text-align:center;text-decoration:none;margin-top:8px;" href="https://github.com/anikeshaman/labour-gemini-ext/releases/latest" target="_blank" rel="noopener">Download Latest Version</a>
+      <button id="btnGateRecheck1" class="btn ghost-mini" style="width:100%;margin-top:6px;">Recheck</button>
+    </div>
+
+    <div id="gateLogin" class="gate-card" style="display:none;">
+      <h3>🔐 Dense AI Login</h3>
+      <p class="gate-sub">Use your Rater Tracker email &amp; password.</p>
+      <input type="email" id="loginEmail" placeholder="Website Email" autocomplete="email" />
+      <input type="password" id="loginPass" placeholder="Website Password" autocomplete="current-password" />
+      <div id="loginErr" class="gate-err" style="display:none;"></div>
+      <button id="btnLogin" class="btn hero" style="margin-top:6px;">Sign In</button>
+      <a class="gate-link" href="https://denseai-rater-tracker.vercel.app/" target="_blank" rel="noopener">Open Rater Tracker Website ↗</a>
+    </div>
+
+    <div id="gateCode" class="gate-card" style="display:none;">
+      <div class="gate-head">
+        <h3>🎟 Today&apos;s Access Code</h3>
+        <button id="btnCodeLogout" class="link-btn">Logout</button>
+      </div>
+      <p class="gate-sub">Signed in as <strong id="codeUserName">-</strong> • Profile <span id="codeDeviceId" class="mono">-</span></p>
+      <p class="gate-sub">Open <a class="gate-inline-link" href="https://denseai-rater-tracker.vercel.app/" target="_blank" rel="noopener">Rater Dashboard → Extension Code</a> and enter today&apos;s code (resets 12:00 AM IST).</p>
+      <div id="codeBannerErr" class="gate-err" style="display:none;"></div>
+      <input type="text" id="dailyCodeInput" placeholder="e.g. K7MP-42QX" maxlength="12" style="text-transform:uppercase;letter-spacing:2px;text-align:center;font-weight:700;" />
+      <input type="text" id="deviceLabelInput" placeholder="Profile label (optional, e.g. Chrome-1)" maxlength="30" />
+      <button id="btnActivateCode" class="btn hero" style="margin-top:6px;">Activate for Today</button>
+      <button id="btnGateRecheck2" class="btn ghost-mini" style="width:100%;margin-top:6px;">Recheck Session</button>
+    </div>
+  </section>
+
+  <main id="appMain" style="display:none;">
+    <section id="accountBar" class="account-bar">
+      <span id="accountBarInfo">👤 -</span>
+      <button id="btnExtLogout" class="link-btn">Logout</button>
+    </section>
 
   <section class="hero-wrap">
     <button id="btnLaunch" class="btn hero" title="Opens Gemini & LABOUR tabs, primes Master Prompt on new Gemini tab, logs in queued LABOUR ID, and starts reviewing">🚀 Launch &amp; Start All</button>
@@ -101,6 +141,7 @@
     </div>
     <pre id="logs"></pre>
   </section>
+  </main>
 
   <script src="popup.js"></script>
 </body>
