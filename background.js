@@ -1275,6 +1275,13 @@ const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch =
                 if (!fastRes || !fastRes.ok) {
                     throw new Error(fastRes?.error || `Fast submit fail hua: ${taskId}`);
                 }
+                if (fastRes.needHardNav) {
+                    await addLog(`Back button stuck after Submit labels — reloading /tasks/assigned...`);
+                    await chrome.tabs.update(labourTab.id, { url: `http://${LABOUR_HOST}/tasks/assigned` });
+                    await waitForTabComplete(labourTab.id, 30000);
+                    await ensureInjected(labourTab.id, 'labour.js');
+                    await sendToTabWithTimeout(labourTab.id, { type: 'WAIT_TASKS_READY', timeoutMs: 25000 }, 30000);
+                }
                 doneCount++;
                 await clearCheckpoint();
                 await setStats({

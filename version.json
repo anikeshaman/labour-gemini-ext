@@ -1,6 +1,6 @@
 {
-  "version": "2.0.3",
-  "notes": "Fixed JWT expired false logout using single-flight refresh mutex and proactive 3-minute pre-expiry token refresh.",
-  "download_url": "https://denseai-rater-tracker.vercel.app/",
-  "zip_url": ""
+  "version": "2.0.4",
+  "notes": "Fixed Phase 2 Submit labels -> Back stuck error (visible button match, modal confirm, My Tasks/history/hard-nav fallback) and added local Save ID & Password reminder.",
+  "download_url": "https://github.com/anikeshaman/labour-gemini-ext/releases/latest",
+  "zip_url": "https://github.com/anikeshaman/labour-gemini-ext/releases/download/v2.0.4/Dense_AI_v2.0.4.zip"
 }

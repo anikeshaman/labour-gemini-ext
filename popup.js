@@ -361,9 +361,31 @@ el('btnResetAcc').addEventListener('click', async () => {
     el(id).addEventListener('change', saveSettings);
 });
 
+let savedLoginCache = null;
+
+const refreshSavedLoginBanner = async () => {
+    try {
+        const res = await chrome.storage.local.get('savedExtLogin');
+        const saved = res?.savedExtLogin;
+        savedLoginCache = saved && saved.email && saved.password ? saved : null;
+        const banner = el('savedLoginBanner');
+        const emailEl = el('savedLoginEmail');
+        const chk = el('rememberLogin');
+        if (!banner || !emailEl) return;
+        if (savedLoginCache) {
+            emailEl.textContent = savedLoginCache.email;
+            banner.style.display = 'flex';
+            if (chk && !chk.dataset.userTouched) chk.checked = true;
+        } else {
+            banner.style.display = 'none';
+        }
+    } catch (_) {}
+};
+
 const doExtLogin = async () => {
     const email = el('loginEmail').value.trim();
     const password = el('loginPass').value;
+    const remember = Boolean(el('rememberLogin')?.checked);
     const errEl = el('loginErr');
     errEl.style.display = 'none';
     if (!email || !password) {
@@ -380,6 +402,12 @@ const doExtLogin = async () => {
             errEl.style.display = 'block';
             return;
         }
+        if (remember) {
+            await chrome.storage.local.set({ savedExtLogin: { email, password } }).catch(() => {});
+        } else {
+            await chrome.storage.local.remove('savedExtLogin').catch(() => {});
+        }
+        await refreshSavedLoginBanner();
         el('loginPass').value = '';
     } catch (e) {
         errEl.textContent = String(e?.message || e);
@@ -423,6 +451,7 @@ const doExtActivate = async () => {
 
 const doExtLogout = async () => {
     await chrome.runtime.sendMessage({ type: 'EXT_LOGOUT' });
+    await refreshSavedLoginBanner();
     renderStatus();
 };
 
@@ -433,6 +462,22 @@ const doExtRecheck = async () => {
 
 el('btnLogin').addEventListener('click', doExtLogin);
 el('loginPass').addEventListener('keydown', (e) => { if (e.key === 'Enter') doExtLogin(); });
+el('rememberLogin').addEventListener('change', (e) => { e.target.dataset.userTouched = '1'; });
+el('btnUseSavedLogin').addEventListener('click', () => {
+    if (!savedLoginCache) return;
+    el('loginEmail').value = savedLoginCache.email;
+    el('loginPass').value = savedLoginCache.password;
+    el('rememberLogin').checked = true;
+    el('loginErr').style.display = 'none';
+    el('btnLogin').focus();
+});
+el('btnForgetLogin').addEventListener('click', async () => {
+    await chrome.storage.local.remove('savedExtLogin').catch(() => {});
+    savedLoginCache = null;
+    el('savedLoginBanner').style.display = 'none';
+    el('rememberLogin').checked = false;
+    el('rememberLogin').dataset.userTouched = '1';
+});
 el('btnActivateCode').addEventListener('click', doExtActivate);
 el('dailyCodeInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') doExtActivate(); });
 el('btnCodeLogout').addEventListener('click', doExtLogout);
@@ -441,5 +486,6 @@ el('btnGateRecheck1').addEventListener('click', doExtRecheck);
 el('btnGateRecheck2').addEventListener('click', doExtRecheck);
 
 loadSettings();
+refreshSavedLoginBanner();
 renderStatus();
 setInterval(renderStatus, 900);

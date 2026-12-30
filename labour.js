@@ -425,22 +425,92 @@
         };
     };
 
+    const clickModalConfirmIfOpen = () => {
+        const dialogs = Array.from(
+            document.querySelectorAll('[role="dialog"], [aria-modal="true"], .modal, .el-message-box, .ant-modal, .dialog')
+        ).filter((d) => isBtnVisible(d));
+        for (const dlg of dialogs) {
+            const btn = Array.from(dlg.querySelectorAll('button')).find((b) => {
+                if (b.disabled || b.getAttribute('aria-disabled') === 'true' || !isBtnVisible(b)) return false;
+                const txt = (b.textContent || '').trim();
+                return /^(confirm|ok|yes|leave|continue|proceed|discard|submit|sure)$/i.test(txt);
+            });
+            if (btn) {
+                btn.click();
+                return true;
+            }
+        }
+        return false;
+    };
+
+    const leaveWorkspaceToList = async (maxWaitEachMs = 4500) => {
+        if (!location.pathname.includes('/workspace/label')) {
+            return { ok: true, returnedToList: true, via: 'already on list' };
+        }
+        const backRe = /^[<\u2039\u2190\s]*Back$/i;
+        const myTasksRe = /^My\s+Tasks$/i;
+
+        // 1. Accept any open confirmation modal first
+        if (clickModalConfirmIfOpen()) {
+            const left = await waitFor(() => !location.pathname.includes('/workspace/label'), 3000, 150);
+            if (left) { await sleep(600); return { ok: true, returnedToList: true, via: 'modal confirm' }; }
+        }
+
+        // 2. Try clicking visible < Back (up to 2 attempts, checking for modal dialogs after each)
+        for (let attempt = 0; attempt < 2; attempt++) {
+            const backBtn = await waitFor(() => findEnabledButton(backRe), 2500, 100);
+            if (backBtn) {
+                backBtn.scrollIntoView({ behavior: 'instant', block: 'center' });
+                await sleep(80);
+                backBtn.click();
+                const left = await waitFor(() => {
+                    if (!location.pathname.includes('/workspace/label')) return true;
+                    if (clickModalConfirmIfOpen()) return false;
+                    return false;
+                }, maxWaitEachMs, 200);
+                if (left) {
+                    await sleep(650);
+                    return { ok: true, returnedToList: true, via: attempt === 0 ? 'Back' : 'Back (retry)' };
+                }
+            }
+            await sleep(300);
+        }
+
+        // 3. Fallback: click visible "My Tasks" link in top nav bar
+        const myTasksBtn = findEnabledButton(myTasksRe);
+        if (myTasksBtn) {
+            myTasksBtn.scrollIntoView({ behavior: 'instant', block: 'center' });
+            await sleep(80);
+            myTasksBtn.click();
+            const left = await waitFor(() => {
+                if (!location.pathname.includes('/workspace/label')) return true;
+                if (clickModalConfirmIfOpen()) return false;
+                return false;
+            }, 6000, 200);
+            if (left) {
+                await sleep(700);
+                return { ok: true, returnedToList: true, via: 'My Tasks nav' };
+            }
+        }
+
+        // 4. Fallback: browser history.back()
+        try { history.back(); } catch (_) {}
+        const leftHist = await waitFor(() => !location.pathname.includes('/workspace/label'), 3500, 200);
+        if (leftHist) {
+            await sleep(700);
+            return { ok: true, returnedToList: true, via: 'history.back()' };
+        }
+
+        // 5. Signal background.js to navigate directly to /tasks/assigned (submission already clicked!)
+        return { ok: false, needHardNav: true, error: 'SPA Back button did not navigate — hard navigation required.' };
+    };
+
     const returnToTaskList = async () => {
         if (!location.pathname.includes('/workspace/label')) {
             return { ok: true, alreadyOnList: true };
         }
-        const backRe = /^[<\u2039\u2190\s]*Back$/i;
-        const backBtn = await waitFor(() => findEnabledButton(backRe), 5000, 100);
-        if (!backBtn) {
-            return { ok: false, error: '< Back button nahi mila.' };
-        }
-        backBtn.click();
-        const ok = await waitFor(() => !location.pathname.includes('/workspace/label'), 15000, 250);
-        if (ok) {
-            await sleep(800);
-            return { ok: true };
-        }
-        return { ok: false, error: '< Back click kiya par tasks list par wapas nahi aaya.' };
+        const res = await leaveWorkspaceToList(4500);
+        return res;
     };
 
     const extractClipsPrompt = async () => {
@@ -1329,10 +1399,12 @@
         return { fixed, remaining: findPendingCards().length, details };
     };
 
-    const findEnabledButton = (re) =>
-        Array.from(document.querySelectorAll('button, a')).find(
+    const findEnabledButton = (re) => {
+        const matches = Array.from(document.querySelectorAll('button, a')).filter(
             (b) => re.test((b.textContent || '').trim()) && !b.disabled && b.getAttribute('aria-disabled') !== 'true'
-        ) || null;
+        );
+        return matches.find((b) => isBtnVisible(b)) || matches[0] || null;
+    };
 
     const waitForTaskExit = async (prevTaskId, prevFirstClipSig, timeoutMs = 25000) => {
         const end = Date.now() + timeoutMs;
@@ -1479,38 +1551,58 @@
 
     const fastSubmitWithoutGemini = async ({ prevTaskId } = {}) => {
         const submitLabelsRe = /^Submit\s+labels$/i;
-        const backRe = /^[<\u2039\u2190\s]*Back$/i;
 
-        // Phase 2 exact flow: open task -> click Submit labels -> click < Back -> repeat
+        // Phase 2 exact flow: open task -> click Submit labels -> return to task list -> repeat
         const subLabelsBtn = await waitFor(() => findEnabledButton(submitLabelsRe), 5000, 100);
         if (!subLabelsBtn) {
             return { ok: false, error: 'Submit labels button nahi mila ya disabled hai.' };
         }
 
         toast('Phase 2: Submit labels → Back...', false, 3000);
+        subLabelsBtn.scrollIntoView({ behavior: 'instant', block: 'center' });
+        await sleep(80);
         subLabelsBtn.click();
-        await sleep(1200);
 
-        if (!location.pathname.includes('/workspace/label')) {
+        // Wait up to 4.5s for save to finish / modal confirm / redirect / auto-next
+        const earlyOutcome = await waitFor(() => {
+            clickModalConfirmIfOpen();
+            if (!location.pathname.includes('/workspace/label')) return 'list';
+            const st = getTaskState();
+            if (prevTaskId && st.taskId !== prevTaskId && !st.loading) return 'next';
+            return null;
+        }, 2800, 200);
+
+        if (earlyOutcome === 'list') {
+            await sleep(500);
             return { ok: true, returnedToList: true, method: 'Submit labels', reconfirmed: 0, skippedReturned: 0 };
         }
-        const stAfter = getTaskState();
-        if (prevTaskId && stAfter.taskId !== prevTaskId && !stAfter.loading) {
+        if (earlyOutcome === 'next') {
             await sleep(500);
             return { ok: true, returnedToList: false, method: 'Submit labels (auto next)', reconfirmed: 0, skippedReturned: 0 };
         }
 
-        const backBtn = await waitFor(() => findEnabledButton(backRe), 5000, 100);
-        if (!backBtn) {
-            return { ok: false, error: 'Submit labels click kiya par < Back button nahi mila.' };
+        // Wait briefly if Submit labels button is still saving (disabled/busy)
+        await waitFor(() => !isTasksListLoading(), 3000, 200);
+
+        const navRes = await leaveWorkspaceToList(4500);
+        if (navRes.ok) {
+            return {
+                ok: true,
+                returnedToList: true,
+                method: `Submit labels → ${navRes.via}`,
+                reconfirmed: 0,
+                skippedReturned: 0,
+            };
         }
-        backBtn.click();
-        const backOk = await waitFor(() => !location.pathname.includes('/workspace/label'), 15000, 250);
-        if (backOk) {
-            await sleep(700);
-            return { ok: true, returnedToList: true, method: 'Submit labels → Back', reconfirmed: 0, skippedReturned: 0 };
-        }
-        return { ok: false, error: 'Submit labels → Back ke baad tasks list par wapas nahi aaya.' };
+        // Submit labels WAS already clicked — let background.js safely navigate to /tasks/assigned!
+        return {
+            ok: true,
+            returnedToList: false,
+            needHardNav: true,
+            method: 'Submit labels → Hard Nav',
+            reconfirmed: 0,
+            skippedReturned: 0,
+        };
     };
 
     const applyGeminiBatch = async ({ tableHtml, plainText, autoSubmitActions, expectedTaskId }) => {

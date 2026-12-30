@@ -12,7 +12,7 @@
       <div>
         <h1>Dense AI</h1>
         <p class="sub">
-          <span id="extVer">v2.0.3</span> • <button id="btnCheckUpdate" class="link-btn">Check update</button>
+          <span id="extVer">v2.0.4</span> • <button id="btnCheckUpdate" class="link-btn">Check update</button>
         </p>
       </div>
     </div>
@@ -36,8 +36,22 @@
     <div id="gateLogin" class="gate-card" style="display:none;">
       <h3>🔐 Dense AI Login</h3>
       <p class="gate-sub">Use your Rater Tracker email &amp; password.</p>
+      <div id="savedLoginBanner" class="saved-login-box" style="display:none;">
+        <div style="min-width:0;flex:1;">
+          <div style="font-size:11px;font-weight:700;color:#bbf7d0;">Saved login found</div>
+          <div id="savedLoginEmail" class="gate-sub mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">-</div>
+        </div>
+        <div style="display:flex;gap:6px;align-items:center;">
+          <button type="button" id="btnUseSavedLogin" class="btn secondary" style="padding:4px 8px;font-size:10.5px;">Fill</button>
+          <button type="button" id="btnForgetLogin" class="link-btn" style="color:#fca5a5;" title="Remove saved login">Forget</button>
+        </div>
+      </div>
       <input type="email" id="loginEmail" placeholder="Website Email" autocomplete="email" />
       <input type="password" id="loginPass" placeholder="Website Password" autocomplete="current-password" />
+      <label class="remember-row">
+        <input type="checkbox" id="rememberLogin" />
+        <span>Save ID &amp; password on this Chrome profile</span>
+      </label>
       <div id="loginErr" class="gate-err" style="display:none;"></div>
       <button id="btnLogin" class="btn hero" style="margin-top:6px;">Sign In</button>
       <a class="gate-link" href="https://denseai-rater-tracker.vercel.app/" target="_blank" rel="noopener">Open Rater Tracker Website ↗</a>
