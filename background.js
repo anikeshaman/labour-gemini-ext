@@ -78,21 +78,46 @@ const authPost = async (endpoint, body, accessToken = '') => {
     }
 };
 
-const refreshAuthTokenIfNeeded = async () => {
+let refreshInFlight = null;
+let lastTokenRefreshedAt = 0;
+
+const refreshAuthTokenIfNeeded = async (force = false) => {
     if (!extAuth.refreshToken) return false;
+    // Reuse token if another call just refreshed it within the last 5 seconds
+    if (!force && lastTokenRefreshedAt && Date.now() - lastTokenRefreshedAt < 5000 && extAuth.accessToken) {
+        return true;
+    }
+    if (refreshInFlight) return refreshInFlight;
+
+    refreshInFlight = (async () => {
+        try {
+            const { httpStatus, data } = await authPost('ext-login', {
+                mode: 'refresh',
+                refresh_token: extAuth.refreshToken,
+            });
+            if (httpStatus === 200 && data && data.ok && data.access_token) {
+                extAuth.accessToken = data.access_token;
+                if (data.refresh_token) extAuth.refreshToken = data.refresh_token;
+                if (data.expires_at) extAuth.tokenExpiresAt = Number(data.expires_at) || 0;
+                lastTokenRefreshedAt = Date.now();
+                await saveExtAuth();
+                return true;
+            }
+        } catch (_) {}
+        return false;
+    })();
+
     try {
-        const { httpStatus, data } = await authPost('ext-login', {
-            mode: 'refresh',
-            refresh_token: extAuth.refreshToken,
-        });
-        if (httpStatus === 200 && data && data.ok && data.access_token) {
-            extAuth.accessToken = data.access_token;
-            if (data.refresh_token) extAuth.refreshToken = data.refresh_token;
-            await saveExtAuth();
-            return true;
-        }
-    } catch (_) {}
-    return false;
+        return await refreshInFlight;
+    } finally {
+        refreshInFlight = null;
+    }
+};
+
+const isTokenExpiringSoon = () => {
+    const exp = Number(extAuth.tokenExpiresAt || 0);
+    if (!exp) return false;
+    return Date.now() / 1000 >= exp - 180; // refresh 3 min before 1h expiry
 };
 
 const checkExtensionAccess = async (silentOnNetworkError = false) => {
@@ -113,6 +138,11 @@ const checkExtensionAccess = async (silentOnNetworkError = false) => {
         return { ok: false, code: 'EXPIRED_MIDNIGHT', error: extAuth.lastError };
     }
 
+    // Proactively refresh JWT 3 minutes before expiry so 401 "JWT expired." never interrupts work!
+    if (isTokenExpiringSoon()) {
+        await refreshAuthTokenIfNeeded(false);
+    }
+
     try {
         let resp = await authPost('ext-heartbeat', {
             session_token: extAuth.sessionToken,
@@ -121,8 +151,15 @@ const checkExtensionAccess = async (silentOnNetworkError = false) => {
         }, extAuth.accessToken);
 
         if (resp.httpStatus === 401 || resp.data?.code === 'UNAUTHORIZED') {
-            const refreshed = await refreshAuthTokenIfNeeded();
-            if (refreshed) {
+            const prevTok = extAuth.accessToken;
+            const refreshed = await refreshAuthTokenIfNeeded(false);
+            if (refreshed && extAuth.accessToken && extAuth.accessToken !== prevTok) {
+                resp = await authPost('ext-heartbeat', {
+                    session_token: extAuth.sessionToken,
+                    device_id: deviceId,
+                    ext_version: getExtVersion(),
+                }, extAuth.accessToken);
+            } else if (refreshed) {
                 resp = await authPost('ext-heartbeat', {
                     session_token: extAuth.sessionToken,
                     device_id: deviceId,
@@ -164,11 +201,16 @@ const checkExtensionAccess = async (silentOnNetworkError = false) => {
         if (['SESSION_KICKED', 'EXPIRED_MIDNIGHT', 'DEVICE_MISMATCH', 'INVALID_SESSION', 'CODE_REVOKED'].includes(code)) {
             extAuth.sessionToken = '';
         }
-        if (['USER_REMOVED', 'REFRESH_FAILED'].includes(code)) {
+        if (['USER_REMOVED', 'REFRESH_FAILED', 'UNAUTHORIZED'].includes(code)) {
             extAuth.accessToken = '';
             extAuth.refreshToken = '';
+            extAuth.tokenExpiresAt = 0;
             extAuth.sessionToken = '';
             extAuth.user = null;
+            if (code === 'UNAUTHORIZED' || code === 'REFRESH_FAILED') {
+                extAuth.blockCode = 'NEED_LOGIN';
+                extAuth.lastError = 'Login session expired — please Sign In again.';
+            }
         }
         await saveExtAuth();
 
@@ -1601,6 +1643,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
                     ...extAuth,
                     accessToken: data.access_token,
                     refreshToken: data.refresh_token || '',
+                    tokenExpiresAt: Number(data.expires_at) || 0,
                     user: data.user || { email, name: email.split('@')[0] },
                     sessionToken: '',
                     validDate: '',
@@ -1608,6 +1651,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
                     lastCheckOk: false,
                     lastError: '',
                 };
+                lastTokenRefreshedAt = Date.now();
                 // Auto-activate Admins / bypass users with NO daily code required & unlimited devices!
                 if (data.user?.bypass_code || data.user?.role === 'admin') {
                     const actResp = await authPost('ext-activate', {
@@ -1649,6 +1693,9 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
                 }
                 const code = String(msg.code || '').trim();
                 const label = String(msg.deviceLabel || extAuth.deviceLabel || '').trim().slice(0, 60);
+                if (isTokenExpiringSoon()) {
+                    await refreshAuthTokenIfNeeded(false);
+                }
                 let resp = await authPost('ext-activate', {
                     code,
                     device_id: deviceId,
@@ -1656,7 +1703,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
                     ext_version: getExtVersion(),
                 }, extAuth.accessToken);
                 if (resp.httpStatus === 401 || resp.data?.code === 'UNAUTHORIZED') {
-                    const refreshed = await refreshAuthTokenIfNeeded();
+                    const refreshed = await refreshAuthTokenIfNeeded(false);
                     if (refreshed) {
                         resp = await authPost('ext-activate', {
                             code,
@@ -1671,11 +1718,21 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
                 if (data.min_required_version) extAuth.minRequiredVersion = data.min_required_version;
                 if (data.download_url) extAuth.downloadUrl = data.download_url;
                 if (!data.ok) {
+                    const errCode = data.code || 'ACTIVATE_FAILED';
                     extAuth.lastCheckOk = false;
-                    extAuth.blockCode = data.code || 'ACTIVATE_FAILED';
+                    extAuth.blockCode = errCode;
                     extAuth.lastError = data.error || 'Code activation failed.';
+                    if (resp.httpStatus === 401 || errCode === 'UNAUTHORIZED') {
+                        extAuth.accessToken = '';
+                        extAuth.refreshToken = '';
+                        extAuth.tokenExpiresAt = 0;
+                        extAuth.sessionToken = '';
+                        extAuth.user = null;
+                        extAuth.blockCode = 'NEED_LOGIN';
+                        extAuth.lastError = 'Login session expired — please Sign In again.';
+                    }
                     await saveExtAuth();
-                    sendResponse({ ok: false, code: data.code, error: extAuth.lastError, extAuth: getPublicAuthState() });
+                    sendResponse({ ok: false, code: errCode, error: extAuth.lastError, extAuth: getPublicAuthState() });
                     return;
                 }
                 extAuth = {

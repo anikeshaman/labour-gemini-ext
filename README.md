@@ -1,4 +1,4 @@
-# Dense AI (`v2.0.2`)
+# Dense AI (`v2.0.3`)
 
 Chrome Extension (Manifest V3) — zero Python, zero Downloads clutter, zero API cost.
 

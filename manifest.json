@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Dense AI",
-  "version": "2.0.2",
+  "version": "2.0.3",
   "description": "Dense AI — Website-linked auto-reviewer with Daily Access Code, multi-device alerts, Force Update protection, Keep Screen On, and Only Task Fail Fix.",
   "icons": {
     "16": "icons/icon16.png",

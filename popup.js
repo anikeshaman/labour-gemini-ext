@@ -110,6 +110,13 @@ const renderStatus = async () => {
             gateOutdated.style.display = 'none';
             gateLogin.style.display = 'flex';
             gateCode.style.display = 'none';
+            if (extAuth && extAuth.lastError && extAuth.blockCode === 'NEED_LOGIN') {
+                const lErr = el('loginErr');
+                if (lErr && !lErr.textContent) {
+                    lErr.textContent = extAuth.lastError;
+                    lErr.style.display = 'block';
+                }
+            }
         } else if (!extAuth.activated) {
             authGate.style.display = 'block';
             appMain.style.display = 'none';
