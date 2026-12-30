@@ -1400,11 +1400,11 @@ const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch =
                     await chrome.tabs.update(geminiTab.id, { active: true });
                     await sleep(250);
                     await addLog(`Gemini response resume-check (prevCount=${cp.prevGeminiCount})...`);
-                    const waitRes = await sendToTab(geminiTab.id, {
+                    const waitRes = await sendToTabWithTimeout(geminiTab.id, {
                         type: 'WAIT_GEMINI_RESPONSE',
                         prevCount: cp.prevGeminiCount,
                         timeoutMs: 180000,
-                    });
+                    }, 210000);
                     if (waitRes && waitRes.canceled) {
                         if (await handleInterrupt(cp, 'GEMINI_WAITING')) break;
                     }
@@ -1456,20 +1456,79 @@ const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch =
                     await chrome.tabs.update(geminiTab.id, { active: true });
                     await sleep(300);
 
-                    const cntRes = await sendToTab(geminiTab.id, { type: 'GET_GEMINI_COUNT' });
+                    const cntRes = await sendToTabWithTimeout(geminiTab.id, { type: 'GET_GEMINI_COUNT' }, 15000);
                     cp.prevGeminiCount = cntRes && cntRes.ok ? Number(cntRes.count || 0) : 0;
                     cp.step = 'GEMINI_WAITING';
                     await saveCheckpoint(cp);
 
                     await addLog(`Gemini par bhej raha hoon (${vidRes.filename})...`);
-                    gemRes = await sendToTab(geminiTab.id, {
-                        type: 'RUN_GEMINI_TASK',
-                        videoUrl: state.videoUrl,
-                        sessionKey: state.sessionKey,
-                        promptText: cp.promptText,
-                        uploadTimeoutMs: 240000,
-                        responseTimeoutMs: 240000,
-                    });
+                    const startRes = await sendToTabWithTimeout(
+                        geminiTab.id,
+                        {
+                            type: 'START_GEMINI_TASK',
+                            videoUrl: state.videoUrl,
+                            sessionKey: state.sessionKey,
+                            promptText: cp.promptText,
+                            uploadTimeoutMs: 240000,
+                            responseTimeoutMs: 240000,
+                        },
+                        20000
+                    );
+                    if (!startRes || !startRes.ok || !startRes.jobId) {
+                        throw new Error(startRes?.error || 'Gemini task start failed.');
+                    }
+
+                    const pollStart = Date.now();
+                    const pollMaxMs = 540000; // 9 min hard safety cap
+                    let consecutivePollErrs = 0;
+                    let lastLoggedPhase = '';
+                    while (Date.now() - pollStart < pollMaxMs) {
+                        if (stopRequested || pauseRequested) {
+                            await sendToTab(geminiTab.id, { type: 'CANCEL_WAIT' }).catch(() => {});
+                            gemRes = { ok: false, canceled: true, error: 'Paused/Stopped while waiting for Gemini.' };
+                            break;
+                        }
+                        await sleep(1500);
+                        let pollRes = null;
+                        try {
+                            pollRes = await sendToTabWithTimeout(
+                                geminiTab.id,
+                                { type: 'POLL_GEMINI_TASK', jobId: startRes.jobId },
+                                15000
+                            );
+                            consecutivePollErrs = 0;
+                        } catch (pollErr) {
+                            consecutivePollErrs++;
+                            if (consecutivePollErrs >= 5) {
+                                throw new Error(`Gemini polling failed (5x): ${pollErr.message}`);
+                            }
+                            continue;
+                        }
+
+                        if (!pollRes || pollRes.missing) {
+                            throw new Error(pollRes?.error || 'Gemini tab reload/reset ho gaya.');
+                        }
+                        if (pollRes.phase && pollRes.phase !== lastLoggedPhase) {
+                            lastLoggedPhase = pollRes.phase;
+                            const phaseMap = {
+                                attaching: '📎 Attaching video...',
+                                uploading: '⬆ Uploading to Gemini...',
+                                prompting: '💬 Sending clips...',
+                                waiting: '🤖 Waiting for Gemini...',
+                            };
+                            if (phaseMap[pollRes.phase]) {
+                                await setLabourBadge(labourTab.id, phaseMap[pollRes.phase], '#6d28d9', true);
+                            }
+                        }
+                        if (pollRes.status === 'done' || pollRes.status === 'error') {
+                            gemRes = pollRes.result || { ok: false, error: pollRes.error || 'Gemini task failed.' };
+                            break;
+                        }
+                    }
+                    if (!gemRes) {
+                        await sendToTab(geminiTab.id, { type: 'CANCEL_WAIT' }).catch(() => {});
+                        throw new Error('Gemini task polling timeout (9m).');
+                    }
                     if (gemRes && gemRes.canceled) {
                         if (await handleInterrupt(cp, 'GEMINI_WAITING')) break;
                     }
@@ -1494,7 +1553,9 @@ const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch =
                 };
                 cp.step = 'GEMINI_DONE';
                 await saveCheckpoint(cp);
-                await addLog(`Gemini reply received (table=${cp.gemRes.hasTable}, via=${cp.gemRes.attachMethod}).`);
+                await addLog(
+                    `Gemini reply received (table=${cp.gemRes.hasTable}, via=${cp.gemRes.attachMethod}${gemRes.forcedComplete ? ', fallback-complete' : ''}).`
+                );
             }
 
             if (await handleInterrupt(cp, 'GEMINI_DONE')) break;
@@ -1505,15 +1566,19 @@ const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch =
                 await sleep(300);
                 await setLabourBadge(labourTab.id, '✍️ Filling clips...', '#0f766e', true);
 
-                const applyResp = await sendToTab(labourTab.id, {
-                    type: 'APPLY_BATCH',
-                    payload: {
-                        tableHtml: cp.gemRes?.tableHtml || '',
-                        plainText: cp.gemRes?.plainText || '',
-                        autoSubmitActions: settings.autoSubmitActions,
-                        expectedTaskId: taskId,
+                const applyResp = await sendToTabWithTimeout(
+                    labourTab.id,
+                    {
+                        type: 'APPLY_BATCH',
+                        payload: {
+                            tableHtml: cp.gemRes?.tableHtml || '',
+                            plainText: cp.gemRes?.plainText || '',
+                            autoSubmitActions: settings.autoSubmitActions,
+                            expectedTaskId: taskId,
+                        },
                     },
-                });
+                    180000
+                );
                 if (!applyResp || !applyResp.ok) {
                     throw new Error(applyResp?.error || 'Apply batch failed.');
                 }

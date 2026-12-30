@@ -8,10 +8,22 @@
 
     let keepAliveTimer = null;
     let cancelRequested = false;
+    let currentGeminiJob = null;
     const setKeepAlive = (on) => {
         if (on && !keepAliveTimer) {
             keepAliveTimer = setInterval(() => {
-                chrome.runtime.sendMessage({ type: 'KEEPALIVE' }).catch(() => {});
+                if (!chrome?.runtime?.id) {
+                    setKeepAlive(false);
+                    return;
+                }
+                try {
+                    const p = chrome.runtime.sendMessage({ type: 'KEEPALIVE' });
+                    if (p && typeof p.catch === 'function') {
+                        p.catch(() => {});
+                    }
+                } catch (_) {
+                    setKeepAlive(false);
+                }
             }, 15000);
         } else if (!on && keepAliveTimer) {
             clearInterval(keepAliveTimer);
@@ -53,8 +65,75 @@
         return out;
     };
 
-    const getResponseNodes = () =>
-        Array.from(document.querySelectorAll('model-response, [data-message-author-role="model"]'));
+    const isElementTrulyVisible = (el) => {
+        if (!el || !el.isConnected) return false;
+        if (el.disabled || el.getAttribute('aria-disabled') === 'true' || el.getAttribute('aria-hidden') === 'true') {
+            return false;
+        }
+        const style = window.getComputedStyle(el);
+        if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) {
+            return false;
+        }
+        const rect = el.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+    };
+
+    const getResponseNodes = () => {
+        const raw = Array.from(
+            document.querySelectorAll('model-response, [data-message-author-role="model"], [data-test-id="model-response"]')
+        );
+        return raw.filter((el) => !raw.some((other) => other !== el && other.contains(el)));
+    };
+
+    const getResponseText = (node) => {
+        if (!node) return '';
+        const content = node.querySelector('message-content, .markdown, .model-response-text');
+        const target = content || node;
+        return (target.innerText || target.textContent || '').trim();
+    };
+
+    const isGeminiGenerating = () => {
+        const composer = getComposer();
+        const isUnrelatedStop = (el) => {
+            const meta = `${el.getAttribute('aria-label') || ''} ${el.getAttribute('mattooltip') || ''} ${el.getAttribute('title') || ''}`;
+            return /\b(listen|audio|speech|speak|read|tts|mic|voice|dictat|record|camera|screen|video|live|share)\b/i.test(meta);
+        };
+
+        // Primary: explicit response-generation stop selectors anywhere in Gemini
+        const explicitSelectors = [
+            'button[aria-label*="stop response" i]',
+            'button[aria-label*="stop generating" i]',
+            'button[aria-label*="stop streaming" i]',
+            'button[mattooltip*="stop response" i]',
+            'button[mattooltip*="stop generating" i]',
+            'button[data-test-id*="stop-button" i]',
+            'button[data-test-id*="stop-generating" i]',
+        ];
+        for (const sel of explicitSelectors) {
+            const matches = Array.from(document.querySelectorAll(sel));
+            if (matches.some((el) => isElementTrulyVisible(el) && !isUnrelatedStop(el))) {
+                return true;
+            }
+        }
+
+        // Fallback: composer-scoped generic "Stop" button (ignores unrelated page/extension buttons)
+        const composerBtns = Array.from(
+            composer.querySelectorAll('button[aria-label*="stop" i], button[mattooltip*="stop" i], button.stop-button')
+        );
+        return composerBtns.some((el) => isElementTrulyVisible(el) && !isUnrelatedStop(el));
+    };
+
+    const hasCompleteLookingReply = (tableHtml, text) => {
+        if (tableHtml) {
+            const trCount = (tableHtml.match(/<tr\b/gi) || []).length;
+            if (trCount >= 2) return true;
+        }
+        const trimmed = (text || '').trim();
+        if (/^READY[.!]?$/i.test(trimmed)) return true;
+        const pipeLines = trimmed.split('\n').filter((l) => l.includes('|') && l.trim().length > 3);
+        if (pipeLines.length >= 2) return true;
+        return false;
+    };
 
     const getComposer = () =>
         document.querySelector('input-area-v2') ||
@@ -75,7 +154,7 @@
     const findVisibleButton = (selectors) => {
         for (const sel of selectors) {
             const list = Array.from(document.querySelectorAll(sel));
-            const visible = list.find((el) => el.offsetParent !== null && !el.disabled);
+            const visible = list.find((el) => isElementTrulyVisible(el));
             if (visible) return visible;
         }
         return null;
@@ -262,6 +341,7 @@
         const start = Date.now();
         let sawNew = false;
         let retriedSend = false;
+        let lastStableSig = '';
         let lastText = '';
         let stableSince = 0;
 
@@ -272,17 +352,20 @@
             const responses = getResponseNodes();
             if (responses.length > prevCount) sawNew = true;
 
-            const stopBtn = document.querySelector(
-                'button[aria-label*="stop" i], button[mattooltip*="stop" i]'
-            );
-            const isGenerating = Boolean(stopBtn && stopBtn.offsetParent !== null);
+            const isGenerating = isGeminiGenerating();
 
-            // Retry send once after 8s if prompt is still sitting unsent
-            if (allowRetrySend && tryClickSend && !sawNew && !isGenerating && !retriedSend && Date.now() - start > 8000) {
+            // Retry send ONCE after 12s only if prompt is still unsent AND send button is enabled
+            if (allowRetrySend && tryClickSend && !sawNew && !isGenerating && !retriedSend && Date.now() - start > 12000) {
                 const editor =
                     document.querySelector('rich-textarea div[contenteditable="true"]') ||
                     document.querySelector('div.ql-editor[contenteditable="true"]');
-                if (editor && (editor.innerText || '').trim().length > 0) {
+                const editorLen = editor ? (editor.innerText || '').trim().length : 0;
+                const enabledSend = findVisibleButton([
+                    'button[aria-label*="send" i]',
+                    'button.send-button',
+                    'button[mattooltip*="send" i]',
+                ]);
+                if (editorLen >= 10 && enabledSend) {
                     tryClickSend();
                     retriedSend = true;
                 }
@@ -290,20 +373,31 @@
 
             if (sawNew && responses.length > 0) {
                 const last = responses[responses.length - 1];
-                const text = (last.innerText || '').trim();
+                const text = getResponseText(last);
+                const fullTextFallback = (last.innerText || '').trim();
+                const effectiveText = text || fullTextFallback;
                 const tableHtml = pickBestTableHtml(last);
+                const stableSig = tableHtml || effectiveText;
 
-                if (text) {
-                    if (text !== lastText) {
-                        lastText = text;
+                if (effectiveText || tableHtml) {
+                    lastText = effectiveText;
+                    if (stableSig !== lastStableSig) {
+                        lastStableSig = stableSig;
                         stableSince = Date.now();
-                    } else if (!isGenerating && stableSince > 0 && Date.now() - stableSince >= 2800) {
-                        return {
-                            ok: true,
-                            tableHtml,
-                            plainText: text,
-                            hasTable: Boolean(tableHtml),
-                        };
+                    } else if (stableSince > 0) {
+                        const stableFor = Date.now() - stableSince;
+                        const doneNormal = !isGenerating && stableFor >= 2800;
+                        // Safety fallback: if a stuck Stop button never hides, still complete once a table/READY stays unchanged 12s
+                        const doneFallback = isGenerating && stableFor >= 12000 && hasCompleteLookingReply(tableHtml, effectiveText);
+                        if (doneNormal || doneFallback) {
+                            return {
+                                ok: true,
+                                tableHtml,
+                                plainText: fullTextFallback || effectiveText,
+                                hasTable: Boolean(tableHtml),
+                                forcedComplete: doneFallback,
+                            };
+                        }
                     }
                 }
             }
@@ -311,6 +405,40 @@
         }
 
         return { ok: false, error: 'Gemini response timeout ho gaya.', plainText: lastText };
+    };
+
+    const executeGeminiTask = async ({ videoUrl, sessionKey, promptText, uploadTimeoutMs, responseTimeoutMs }, onPhase = null) => {
+        if (
+            !cachedVideo ||
+            cachedVideo.videoUrl !== videoUrl ||
+            cachedVideo.sessionKey !== sessionKey
+        ) {
+            return { ok: false, error: 'Video cache mismatch — upload aborted for safety!' };
+        }
+
+        cancelRequested = false;
+        setKeepAlive(true);
+        try {
+            const prevCount = getResponseNodes().length;
+            if (onPhase) onPhase('attaching');
+            const attachRes = await attachFileObject(cachedVideo.file);
+            if (!attachRes.ok) return attachRes;
+
+            if (onPhase) onPhase('uploading');
+            const readyRes = await waitForUploadReady(uploadTimeoutMs || 240000);
+            if (!readyRes.ok) return readyRes;
+
+            if (onPhase) onPhase('prompting');
+            const fillRes = await fillPrompt(promptText);
+            if (!fillRes.ok) return fillRes;
+
+            await sleep(350);
+            if (onPhase) onPhase('waiting');
+            const resp = await sendAndWaitResponse(prevCount, responseTimeoutMs || 240000);
+            return { ...resp, attachMethod: attachRes.method };
+        } finally {
+            setKeepAlive(false);
+        }
     };
 
     const sendAndWaitResponse = async (prevCount, timeoutMs = 240000) => {
@@ -583,45 +711,63 @@
                         break;
                     }
 
-                    case 'RUN_GEMINI_TASK': {
-                        const { videoUrl, sessionKey, promptText, uploadTimeoutMs, responseTimeoutMs } = msg;
-                        if (
-                            !cachedVideo ||
-                            cachedVideo.videoUrl !== videoUrl ||
-                            cachedVideo.sessionKey !== sessionKey
-                        ) {
-                            sendResponse({ ok: false, error: 'Video cache mismatch — upload aborted for safety!' });
+                    case 'START_GEMINI_TASK': {
+                        const jobId = `job_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+                        const job = {
+                            jobId,
+                            status: 'running',
+                            phase: 'starting',
+                            startedAt: Date.now(),
+                            result: null,
+                            error: null,
+                        };
+                        currentGeminiJob = job;
+                        sendResponse({ ok: true, jobId });
+
+                        executeGeminiTask(msg, (phase) => {
+                            if (currentGeminiJob && currentGeminiJob.jobId === jobId) {
+                                currentGeminiJob.phase = phase;
+                            }
+                        }).then(
+                            (res) => {
+                                if (currentGeminiJob && currentGeminiJob.jobId === jobId) {
+                                    currentGeminiJob.status = res && res.ok ? 'done' : 'error';
+                                    currentGeminiJob.result = res || { ok: false, error: 'Empty Gemini response' };
+                                    currentGeminiJob.error = res && !res.ok ? (res.error || 'Gemini task failed') : null;
+                                }
+                            },
+                            (err) => {
+                                if (currentGeminiJob && currentGeminiJob.jobId === jobId) {
+                                    const errMsg = String(err && err.message ? err.message : err);
+                                    currentGeminiJob.status = 'error';
+                                    currentGeminiJob.result = { ok: false, error: errMsg };
+                                    currentGeminiJob.error = errMsg;
+                                }
+                            }
+                        );
+                        break;
+                    }
+
+                    case 'POLL_GEMINI_TASK': {
+                        if (!currentGeminiJob || (msg.jobId && currentGeminiJob.jobId !== msg.jobId)) {
+                            sendResponse({ ok: false, missing: true, error: 'Gemini job missing (tab reloaded?).' });
                             return;
                         }
+                        sendResponse({
+                            ok: true,
+                            jobId: currentGeminiJob.jobId,
+                            status: currentGeminiJob.status,
+                            phase: currentGeminiJob.phase,
+                            elapsedMs: Date.now() - currentGeminiJob.startedAt,
+                            result: currentGeminiJob.status === 'running' ? null : currentGeminiJob.result,
+                            error: currentGeminiJob.error,
+                        });
+                        break;
+                    }
 
-                        cancelRequested = false;
-                        setKeepAlive(true);
-                        try {
-                            const prevCount = getResponseNodes().length;
-                            const attachRes = await attachFileObject(cachedVideo.file);
-                            if (!attachRes.ok) {
-                                sendResponse(attachRes);
-                                return;
-                            }
-
-                            const readyRes = await waitForUploadReady(uploadTimeoutMs || 240000);
-                            if (!readyRes.ok) {
-                                sendResponse(readyRes);
-                                return;
-                            }
-
-                            const fillRes = await fillPrompt(promptText);
-                            if (!fillRes.ok) {
-                                sendResponse(fillRes);
-                                return;
-                            }
-
-                            await sleep(350);
-                            const resp = await sendAndWaitResponse(prevCount, responseTimeoutMs || 240000);
-                            sendResponse({ ...resp, attachMethod: attachRes.method });
-                        } finally {
-                            setKeepAlive(false);
-                        }
+                    case 'RUN_GEMINI_TASK': {
+                        const res = await executeGeminiTask(msg);
+                        sendResponse(res);
                         break;
                     }
 

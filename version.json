@@ -1,6 +1,6 @@
 {
-  "version": "2.0.4",
-  "notes": "Fixed Phase 2 Submit labels -> Back stuck error (visible button match, modal confirm, My Tasks/history/hard-nav fallback) and added local Save ID & Password reminder.",
+  "version": "2.0.5",
+  "notes": "Fixed Gemini post-response stuck issue (strict visible stop-button check, deduplicated response nodes, stable table/READY fallback, guarded keepAlive, async START/POLL job channel, and APPLY_BATCH timeout).",
   "download_url": "https://github.com/anikeshaman/labour-gemini-ext/releases/latest",
-  "zip_url": "https://github.com/anikeshaman/labour-gemini-ext/releases/download/v2.0.4/Dense_AI_v2.0.4.zip"
+  "zip_url": "https://github.com/anikeshaman/labour-gemini-ext/releases/download/v2.0.5/Dense_AI_v2.0.5.zip"
 }
