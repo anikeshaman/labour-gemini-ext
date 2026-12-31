@@ -106,11 +106,48 @@
         el.dispatchEvent(new Event('blur', { bubbles: true }));
     };
 
+    const detectActiveLabourId = () => {
+        if (findVisiblePasswordInput()) return '';
+        const cleanId = (raw) =>
+            String(raw || '')
+                .replace(/\b(annotator|reviewer|admin|manager|operator|user)\b/gi, '')
+                .replace(/[\r\n\t]+/g, ' ')
+                .replace(/\s{2,}/g, ' ')
+                .trim()
+                .slice(0, 80);
+
+        const headerCandidates = Array.from(
+            document.querySelectorAll('header *, nav *, button, a, [role="button"], div, span, p')
+        ).filter((el) => {
+            if (!el || el.children.length > 3) return false;
+            const rect = el.getBoundingClientRect();
+            if (rect.width <= 0 || rect.height <= 0) return false;
+            if (rect.top > 120 || rect.bottom <= 0) return false;
+            if (rect.left < window.innerWidth * 0.5) return false;
+            if (rect.width > 420 || rect.height > 95) return false;
+            const txt = (el.textContent || '').trim();
+            return txt.length >= 3 && txt.length <= 80;
+        });
+
+        for (const el of headerCandidates) {
+            const raw = (el.innerText || el.textContent || '').trim();
+            const m = raw.match(/sky\s*loon\s*text[_\s-]*\d+/i);
+            if (m) return cleanId(m[0]);
+        }
+        for (const el of headerCandidates) {
+            const raw = (el.innerText || el.textContent || '').trim();
+            const m = raw.match(/[a-zA-Z][a-zA-Z0-9 _-]{2,40}_\d{3,}/);
+            if (m && !/_task_\d+/i.test(m[0])) return cleanId(m[0]);
+        }
+        return '';
+    };
+
     const getTaskState = () => {
         const bodyText = document.body ? (document.body.innerText || '') : '';
         const onLoginPage = Boolean(findVisiblePasswordInput());
         const noClips = !onLoginPage && /No action clips yet/i.test(bodyText);
         const loading = !onLoginPage && /Loading task workspace/i.test(bodyText);
+        const labourId = onLoginPage ? '' : detectActiveLabourId();
 
         let taskTitle = '';
         const inputs = Array.from(document.querySelectorAll('input'));
@@ -181,6 +218,7 @@
             clipNums,
             maxClipEndSec,
             firstClipSig,
+            labourId,
         };
     };
 
@@ -2035,6 +2073,9 @@
                         break;
                     case 'GET_STATE':
                         sendResponse({ ok: true, state: getTaskState() });
+                        break;
+                    case 'GET_LABOUR_ID':
+                        sendResponse({ ok: true, labourId: detectActiveLabourId() });
                         break;
                     case 'WAIT_TASK_READY':
                         sendResponse({ ok: true, state: await waitForTaskReady(msg.timeoutMs || 45000) });

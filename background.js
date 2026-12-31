@@ -25,6 +25,7 @@ let extAuth = {
     hasUpdate: false,
 };
 let heartbeatTimer = null;
+let activeLabourId = '';
 
 const getExtVersion = () => {
     try {
@@ -120,6 +121,33 @@ const isTokenExpiringSoon = () => {
     return Date.now() / 1000 >= exp - 180; // refresh 3 min before 1h expiry
 };
 
+const setActiveLabourId = (id) => {
+    const clean = String(id || '').replace(/\s{2,}/g, ' ').trim().slice(0, 80);
+    if (clean && clean !== activeLabourId) {
+        activeLabourId = clean;
+        chrome.storage.local.set({ activeLabourId }).catch(() => {});
+    }
+};
+
+const probeActiveLabourId = async () => {
+    try {
+        const tabs = await chrome.tabs.query({});
+        const lTab = tabs.find((t) => (t.url || '').includes(LABOUR_HOST));
+        if (lTab) {
+            const res = await sendToTabWithTimeout(lTab.id, { type: 'GET_LABOUR_ID' }, 4000).catch(() => null);
+            if (res && res.ok && res.labourId) {
+                setActiveLabourId(res.labourId);
+                return activeLabourId;
+            }
+        }
+    } catch (_) {}
+    const qActive = accountQueue.find((a) => a.status === 'active');
+    if (qActive && qActive.username) {
+        setActiveLabourId(normalizeLabourUsername(qActive.username));
+    }
+    return activeLabourId;
+};
+
 const checkExtensionAccess = async (silentOnNetworkError = false) => {
     if (!extAuth.accessToken || !extAuth.sessionToken) {
         extAuth.lastCheckOk = false;
@@ -144,10 +172,12 @@ const checkExtensionAccess = async (silentOnNetworkError = false) => {
     }
 
     try {
+        const currentLabourId = await probeActiveLabourId();
         let resp = await authPost('ext-heartbeat', {
             session_token: extAuth.sessionToken,
             device_id: deviceId,
             ext_version: getExtVersion(),
+            labour_id: currentLabourId || '',
         }, extAuth.accessToken);
 
         if (resp.httpStatus === 401 || resp.data?.code === 'UNAUTHORIZED') {
@@ -158,12 +188,14 @@ const checkExtensionAccess = async (silentOnNetworkError = false) => {
                     session_token: extAuth.sessionToken,
                     device_id: deviceId,
                     ext_version: getExtVersion(),
+                    labour_id: currentLabourId || '',
                 }, extAuth.accessToken);
             } else if (refreshed) {
                 resp = await authPost('ext-heartbeat', {
                     session_token: extAuth.sessionToken,
                     device_id: deviceId,
                     ext_version: getExtVersion(),
+                    labour_id: currentLabourId || '',
                 }, extAuth.accessToken);
             }
         }
@@ -885,7 +917,8 @@ const checkForUpdates = async (force = false) => {
 };
 
 const restoreState = async () => {
-    const res = await chrome.storage.local.get(['stats', 'runtimeLogs', 'checkpoint', 'accountQueue', 'updateInfo', 'keepAwakeEnabled', 'deviceId', 'extAuth']);
+    const res = await chrome.storage.local.get(['stats', 'runtimeLogs', 'checkpoint', 'accountQueue', 'updateInfo', 'keepAwakeEnabled', 'deviceId', 'extAuth', 'activeLabourId']);
+    if (res.activeLabourId && typeof res.activeLabourId === 'string') activeLabourId = res.activeLabourId;
     if (res.stats) stats = { ...stats, ...res.stats };
     if (Array.isArray(res.runtimeLogs)) runtimeLogs = res.runtimeLogs;
     if (res.checkpoint) checkpoint = res.checkpoint;
@@ -991,6 +1024,8 @@ const trySwitchToNextAccount = async (labourTabId, alreadyOnLogin = false) => {
 
     nextAcc.status = 'active';
     await saveAccounts();
+    setActiveLabourId(nextAcc.username);
+    checkExtensionAccess(true).catch(() => {});
     await clearCheckpoint();
     await addLog(`Switched successfully to LABOUR ID: ${nextAcc.username}!`);
     await setStats({ message: `Active ID: ${nextAcc.username}` });
@@ -1151,6 +1186,10 @@ const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch =
             const stResp = await sendToTab(labourTab.id, { type: 'GET_STATE' });
             if (!stResp || !stResp.ok) throw new Error(stResp?.error || 'LABOUR state read fail');
             let state = stResp.state;
+            if (state.labourId && state.labourId !== activeLabourId) {
+                setActiveLabourId(state.labourId);
+                checkExtensionAccess(true).catch(() => {});
+            }
 
             if (state.onLoginPage) {
                 if (settings.autoSwitchAccount && accountQueue.some((a) => a.status === 'pending')) {

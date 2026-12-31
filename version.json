@@ -1,6 +1,6 @@
 {
-  "version": "2.0.5",
-  "notes": "Fixed Gemini post-response stuck issue (strict visible stop-button check, deduplicated response nodes, stable table/READY fallback, guarded keepAlive, async START/POLL job channel, and APPLY_BATCH timeout).",
+  "version": "2.0.6",
+  "notes": "Live LABOUR ID tracking for Admin dashboard (auto-detected from header & queue) + Rater Name / LABOUR ID filter in Admin Extension tab.",
   "download_url": "https://github.com/anikeshaman/labour-gemini-ext/releases/latest",
-  "zip_url": "https://github.com/anikeshaman/labour-gemini-ext/releases/download/v2.0.5/Dense_AI_v2.0.5.zip"
+  "zip_url": "https://github.com/anikeshaman/labour-gemini-ext/releases/download/v2.0.6/Dense_AI_v2.0.6.zip"
 }
