@@ -266,26 +266,39 @@
         return Array.from(spinners).some((el) => isBtnVisible(el));
     };
 
+    const TASK_FAIL_OR_WRONG_RE = /\btask\s*fail\b|\bmarked?\s*wrong\b/i;
+
+    const getTaskFlagLabel = (rowText) => {
+        const flags = [];
+        if (/\btask\s*fail\b/i.test(rowText)) flags.push('Task fail');
+        if (/\bmarked?\s*wrong\b/i.test(rowText)) flags.push('Marked wrong');
+        return flags.join(' + ');
+    };
+
     const waitForTasksListReady = async (timeoutMs = 25000) => {
         const start = Date.now();
         let emptyStableSince = 0;
         while (Date.now() - start < timeoutMs) {
             if (findVisiblePasswordInput()) {
-                return { ok: true, onLoginPage: true, captionCount: 0, failCount: 0 };
+                return { ok: true, onLoginPage: true, captionCount: 0, failCount: 0, wrongCount: 0 };
             }
             if (location.pathname.includes('/workspace/label')) {
-                return { ok: true, onWorkspace: true, captionCount: 0, failCount: 0 };
+                return { ok: true, onWorkspace: true, captionCount: 0, failCount: 0, wrongCount: 0 };
             }
             const loading = isTasksListLoading();
             const captionBtns = getVisibleCaptionButtons();
             if (!loading && captionBtns.length > 0) {
                 await sleep(350);
                 const finalBtns = getVisibleCaptionButtons();
-                const failCount = finalBtns.filter((btn) => {
+                let failCount = 0;
+                let wrongCount = 0;
+                for (const btn of finalBtns) {
                     const row = findRowForCaptionBtn(btn);
-                    return /\btask\s*fail\b/i.test((row?.innerText || row?.textContent || ''));
-                }).length;
-                return { ok: true, captionCount: finalBtns.length, failCount };
+                    const rowTxt = row?.innerText || row?.textContent || '';
+                    if (/\btask\s*fail\b/i.test(rowTxt)) failCount++;
+                    if (/\bmarked?\s*wrong\b/i.test(rowTxt)) wrongCount++;
+                }
+                return { ok: true, captionCount: finalBtns.length, failCount, wrongCount };
             }
 
             // If table has rows (even without Caption buttons) or explicit empty text, wait briefly to confirm settled
@@ -296,7 +309,7 @@
             if (!loading && (hasTaskRows || hasEmptyMsg) && elapsed > 2000) {
                 if (!emptyStableSince) emptyStableSince = Date.now();
                 if (Date.now() - emptyStableSince >= 1800) {
-                    return { ok: true, captionCount: captionBtns.length, failCount: 0, settledWithoutCaption: true };
+                    return { ok: true, captionCount: captionBtns.length, failCount: 0, wrongCount: 0, settledWithoutCaption: true };
                 }
             } else {
                 emptyStableSince = 0;
@@ -304,7 +317,7 @@
             await sleep(400);
         }
         const captionBtns = getVisibleCaptionButtons();
-        return { ok: true, timedOut: true, captionCount: captionBtns.length, failCount: 0 };
+        return { ok: true, timedOut: true, captionCount: captionBtns.length, failCount: 0, wrongCount: 0 };
     };
 
     const clickFirstCaptionTask = async () => {
@@ -382,6 +395,115 @@
         return btn.parentElement || btn;
     };
 
+    const extractLatestBatchReturn = async () => {
+        const cleanLines = (raw) =>
+            String(raw || '')
+                .replace(/\r/g, '')
+                .split('\n')
+                .map((l) => l.replace(/\s+/g, ' ').trim())
+                .filter((l) => {
+                    if (!l) return false;
+                    if (/^batch\s+returns?\b/i.test(l) && l.length < 90) return false;
+                    if (/^latest\s+review\b/i.test(l)) return false;
+                    if (/^view\s+history\b/i.test(l)) return false;
+                    if (/^(latest|close|expand|dismiss|ok)$/i.test(l)) return false;
+                    return true;
+                });
+
+        const findCard = () => {
+            const nodes = Array.from(document.querySelectorAll('div, section, aside, article')).filter((el) => {
+                if (!isBtnVisible(el)) return false;
+                const rect = el.getBoundingClientRect();
+                if (rect.width < 160 || rect.width > 760 || rect.height < 40 || rect.height > 460) return false;
+                const txt = (el.innerText || el.textContent || '').trim();
+                if (!txt || txt.length > 2500) return false;
+                return /\bbatch\s+returns?\b/i.test(txt) && (/view\s+history/i.test(txt) || /\bbatch\s*#?\s*\d+/i.test(txt) || /\blatest\b/i.test(txt));
+            });
+            // Prefer smallest enclosing card element
+            nodes.sort((a, b) => {
+                const ra = a.getBoundingClientRect();
+                const rb = b.getBoundingClientRect();
+                return (ra.width * ra.height) - (rb.width * rb.height);
+            });
+            return nodes[0] || null;
+        };
+
+        let card = findCard();
+        if (!card) {
+            await sleep(400);
+            card = findCard();
+        }
+        if (!card) {
+            return { ok: true, found: false, text: '', batch: '' };
+        }
+
+        const rawText = (card.innerText || card.textContent || '').trim();
+        let lines = cleanLines(rawText);
+        let batchLabel = '';
+        const batchMatch = rawText.match(/\bBatch\s*#?\s*\d+\b/i);
+        if (batchMatch) batchLabel = batchMatch[0].replace(/\s+/g, ' ').trim();
+
+        // Check if body only had header/date without actual review message — open "View history" once to read latest item
+        const meaningfulLines = lines.filter((l) => !/^batch\s*#?\s*\d+$/i.test(l) && !/^[A-Z][a-z]{2}\s+\d{1,2},?\s+\d{1,2}:\d{2}\s*(?:AM|PM)?$/i.test(l));
+        if (meaningfulLines.length === 0) {
+            const histBtn = Array.from(card.querySelectorAll('button, a')).find(
+                (b) => /view\s+history/i.test((b.textContent || '').trim()) && isBtnVisible(b)
+            );
+            if (histBtn) {
+                histBtn.click();
+                const dlg = await waitFor(
+                    () =>
+                        Array.from(document.querySelectorAll('[role="dialog"], [aria-modal="true"], .modal, .ant-modal, .el-dialog'))
+                            .find((d) => isBtnVisible(d) && (d.innerText || '').trim().length > 20) || null,
+                    4000,
+                    150
+                );
+                if (dlg) {
+                    const dlgRaw = (dlg.innerText || '').trim();
+                    const dlgLines = cleanLines(dlgRaw).filter((l) => !/^batch\s+return\s+history$/i.test(l));
+                    if (dlgLines.length > 0) {
+                        // Grab top/most-recent block (up to ~12 lines or until 2nd Batch marker)
+                        const latestBlock = [];
+                        let batchSeen = 0;
+                        for (const ln of dlgLines) {
+                            if (/^batch\s*#?\s*\d+\b/i.test(ln)) {
+                                batchSeen++;
+                                if (batchSeen > 1) break;
+                                if (!batchLabel) batchLabel = ln;
+                            }
+                            latestBlock.push(ln);
+                            if (latestBlock.length >= 12) break;
+                        }
+                        if (latestBlock.length > 0) lines = latestBlock;
+                    }
+                    // Close modal cleanly
+                    const closeBtn = Array.from(dlg.querySelectorAll('button')).find(
+                        (b) => isBtnVisible(b) && (/^(close|×|x)$/i.test((b.textContent || '').trim()) || /close/i.test(b.getAttribute('aria-label') || ''))
+                    );
+                    if (closeBtn) closeBtn.click();
+                    else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+                    await sleep(250);
+                }
+            }
+        }
+
+        // Deduplicate preserving order
+        const seen = new Set();
+        const deduped = [];
+        for (const ln of lines) {
+            const k = ln.toLowerCase();
+            if (!seen.has(k)) {
+                seen.add(k);
+                deduped.push(ln);
+            }
+        }
+        const finalText = deduped.join('\n').trim().slice(0, 4000);
+        if (!finalText) {
+            return { ok: true, found: false, text: '', batch: batchLabel };
+        }
+        return { ok: true, found: true, text: finalText, batch: batchLabel || 'Latest' };
+    };
+
     const clickNextTaskFailTask = async () => {
         const findTaskFailCaptionBtn = () => {
             const captionBtns = getVisibleCaptionButtons();
@@ -390,8 +512,8 @@
                 scanned++;
                 const row = findRowForCaptionBtn(btn);
                 const rowText = (row?.innerText || row?.textContent || '').replace(/\s+/g, ' ').trim();
-                if (/\btask\s*fail\b/i.test(rowText)) {
-                    return { btn, rowText: rowText.slice(0, 120), scanned };
+                if (TASK_FAIL_OR_WRONG_RE.test(rowText)) {
+                    return { btn, rowText: rowText.slice(0, 140), flagLabel: getTaskFlagLabel(rowText), scanned };
                 }
             }
             return { btn: null, scanned };
@@ -421,7 +543,7 @@
                 hit.btn.click();
                 const ok = await waitFor(() => location.pathname.includes('/workspace/label'), 20000, 300);
                 if (ok) await sleep(1200);
-                return { ok: Boolean(ok), isTaskFail: true, rowText: hit.rowText, pagesScanned, totalScanned };
+                return { ok: Boolean(ok), isTaskFail: true, flagLabel: hit.flagLabel, rowText: hit.rowText, pagesScanned, totalScanned };
             }
 
             const nextBtn = findPaginationNextBtn();
@@ -431,7 +553,7 @@
                     noTaskFailLeft: true,
                     pagesScanned,
                     totalScanned,
-                    error: `Scanned ${pagesScanned} page(s), ${totalScanned} Caption row(s) — koi aur Task fail nahi mila.`,
+                    error: `Scanned ${pagesScanned} page(s), ${totalScanned} Caption row(s) — koi aur Task fail / Marked wrong nahi mila.`,
                 };
             }
 
@@ -459,7 +581,7 @@
             noTaskFailLeft: true,
             pagesScanned,
             totalScanned,
-            error: `25 pages (${totalScanned} rows) scan kiye — koi aur Task fail nahi mila.`,
+            error: `25 pages (${totalScanned} rows) scan kiye — koi aur Task fail / Marked wrong nahi mila.`,
         };
     };
 
@@ -2088,6 +2210,9 @@
                         break;
                     case 'CLICK_TASK_FAIL_FIRST':
                         sendResponse(await clickNextTaskFailTask());
+                        break;
+                    case 'GET_BATCH_RETURNS':
+                        sendResponse(await extractLatestBatchReturn());
                         break;
                     case 'RETURN_TO_TASK_LIST':
                         sendResponse(await returnToTaskList());

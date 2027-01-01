@@ -1,6 +1,6 @@
 {
-  "version": "2.0.7",
-  "notes": "Updated full Master Prompt with insufficient-edit-coverage rules, verified complete prompt paste (no truncation), and removed automatic sky loon text_ prefix (enter full Account ID & Password).",
+  "version": "2.0.8",
+  "notes": "Only Task Fail Fix now also fixes Marked wrong rows and auto-pastes the latest Batch Returns feedback into a New Gemini Chat right after the Master Prompt.",
   "download_url": "https://github.com/anikeshaman/labour-gemini-ext/releases/latest",
-  "zip_url": "https://github.com/anikeshaman/labour-gemini-ext/releases/download/v2.0.7/Dense_AI_v2.0.7.zip"
+  "zip_url": "https://github.com/anikeshaman/labour-gemini-ext/releases/download/v2.0.8/Dense_AI_v2.0.8.zip"
 }

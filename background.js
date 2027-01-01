@@ -1050,6 +1050,7 @@ const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch =
         const onlyTaskFailMode = Boolean(modeOpts.onlyTaskFailMode || (savedCp && savedCp.onlyTaskFailMode));
         let taskFailPhase = savedCp && savedCp.taskFailPhase ? savedCp.taskFailPhase : 'fail_only';
         let justOpenedTaskFail = Boolean(savedCp && savedCp.onlyTaskFailMode && savedCp.taskFailPhase !== 'submit_rest');
+        let batchReturnSentForAccount = savedCp && savedCp.batchReturnSentForAccount ? savedCp.batchReturnSentForAccount : '';
 
         const maxTasks =
             overrideMaxTasks !== null
@@ -1089,7 +1090,8 @@ const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch =
         await ensureInjected(geminiTab.id, 'gemini.js');
 
         // If Launch opened a brand-new Gemini tab, prime it with Master Prompt first
-        if (createdNewGemini && !stopRequested && !pauseRequested) {
+        // (For Only Task Fail Fix, priming happens right after reading Batch Returns on /tasks/assigned so it isn't sent twice!)
+        if (createdNewGemini && !onlyTaskFailMode && !stopRequested && !pauseRequested) {
             await addLog('Naye Gemini tab ko Master Prompt se ready kar raha hoon...');
             const masterPrompt = (globalThis.DEFAULT_MASTER_PROMPT || '').trim();
             if (masterPrompt) {
@@ -1124,7 +1126,7 @@ const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch =
             savedCp
                 ? `Resumed from ${savedCp.taskId} @ ${savedCp.step}${onlyTaskFailMode ? ` [TaskFail:${taskFailPhase}]` : ''}!`
                 : onlyTaskFailMode
-                    ? '🛠 Only Task Fail Fix started! (Phase 1: Task fail → Gemini, Phase 2: Rest → Fast submit)'
+                    ? '🛠 Only Task Fail / Marked Wrong Fix started! (New Chat + Master Prompt + Batch Returns → Phase 1 → Phase 2)'
                     : autoLaunch
                         ? '🚀 Launch & Start All started!'
                         : `Started! (maxTasks=${maxTasks === 0 ? 'Unlimited' : maxTasks}, AutoSubmitNext=${settings.autoSubmitNext})`
@@ -1142,6 +1144,7 @@ const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch =
                         doneCount,
                         onlyTaskFailMode,
                         taskFailPhase,
+                        batchReturnSentForAccount,
                     });
                 }
                 await addLog(`PAUSED @ ${label} (${cp?.taskId || '-'}) — Resume se wahin se chalega.`);
@@ -1198,6 +1201,7 @@ const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch =
                     if (!swRes.ok) throw new Error(swRes.error);
                     taskFailPhase = 'fail_only';
                     justOpenedTaskFail = false;
+                    batchReturnSentForAccount = '';
                     await sleep(1200);
                     continue;
                 }
@@ -1209,20 +1213,64 @@ const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch =
                 if (readyList && readyList.onLoginPage) continue;
 
                 if (onlyTaskFailMode && taskFailPhase === 'fail_only') {
+                    const acctKey = (state.labourId || activeLabourId || '__current__').trim();
+                    if (batchReturnSentForAccount !== acctKey) {
+                        await setLabourBadge(labourTab.id, '📋 Reading Batch Returns...', '#6d28d9', true);
+                        const brRes = await sendToTabWithTimeout(labourTab.id, { type: 'GET_BATCH_RETURNS' }, 15000).catch(() => null);
+                        await addLog(
+                            brRes && brRes.found
+                                ? `Batch Returns mila (${brRes.batch}) — New Chat + Master Prompt → Batch Returns Gemini me paste kar raha hoon...`
+                                : 'Batch Returns card nahi mila — New Chat + Master Prompt open kar raha hoon...'
+                        );
+
+                        const rotRes = await openNewChatAndSendMasterPrompt(geminiTab.id, labourTab.id);
+                        if (rotRes && rotRes.canceled) {
+                            if (await handleInterrupt(null, 'BATCH_RETURN_PRIME')) break;
+                        }
+                        if (!rotRes || !rotRes.ok) {
+                            throw new Error(rotRes?.error || 'New Gemini chat + Master Prompt failed.');
+                        }
+
+                        if (brRes && brRes.found && brRes.text) {
+                            const brPrompt =
+                                `LATEST BATCH RETURN FEEDBACK (FROM LABOUR REVIEWER — PAY EXTRA ATTENTION TO THESE ERRORS):\n` +
+                                `${brRes.text}\n\n` +
+                                `Acknowledge you have noted this feedback by replying with ONLY: READY`;
+                            await setLabourBadge(labourTab.id, '📋 Pasting Batch Returns...', '#6d28d9', true);
+                            const brSendRes = await sendToTabWithTimeout(
+                                geminiTab.id,
+                                { type: 'SEND_MASTER_PROMPT', promptText: brPrompt, timeoutMs: 90000 },
+                                110000
+                            );
+                            if (brSendRes && brSendRes.canceled) {
+                                if (await handleInterrupt(null, 'BATCH_RETURN_PASTE')) break;
+                            }
+                            if (!brSendRes || !brSendRes.ok) {
+                                await addLog(`Batch Returns paste warn: ${brSendRes?.error || 'unknown'}`);
+                            } else {
+                                await addLog(`Batch Returns (${brRes.batch}) Gemini me paste ho gaya!`);
+                            }
+                        }
+
+                        batchReturnSentForAccount = acctKey;
+                        await chrome.tabs.update(labourTab.id, { active: true });
+                        await sleep(300);
+                    }
+
                     await addLog(
-                        `🛠 Phase 1: Task fail scan (${readyList?.captionCount ?? '?'} Caption, ${readyList?.failCount ?? '?'} Task fail visible)...`
+                        `🛠 Phase 1: Scan (${readyList?.captionCount ?? '?'} Caption, ${readyList?.failCount ?? 0} Task fail, ${readyList?.wrongCount ?? 0} Marked wrong visible)...`
                     );
                     const failRes = await sendToTabWithTimeout(labourTab.id, { type: 'CLICK_TASK_FAIL_FIRST' }, 90000);
                     if (failRes && failRes.ok) {
                         justOpenedTaskFail = true;
-                        await addLog(`Task fail mila — Gemini se fix kar raha hoon: ${failRes.rowText || ''}`);
+                        await addLog(`${failRes.flagLabel || 'Task fail'} mila — Gemini se fix kar raha hoon: ${failRes.rowText || ''}`);
                     } else if (failRes && failRes.onLoginPage) {
                         continue;
                     } else if (failRes && failRes.noTaskFailLeft) {
                         taskFailPhase = 'submit_rest';
                         justOpenedTaskFail = false;
                         await addLog(
-                            `${failRes.error || 'Saare Task fail khatam!'} → Phase 2: Page 1 par jakar baaki tasks fast submit kar raha hoon...`
+                            `${failRes.error || 'Saare Task fail / Marked wrong khatam!'} → Phase 2: Page 1 par jakar baaki tasks fast submit kar raha hoon...`
                         );
                         await setStats({ message: 'Phase 2: Submitting remaining tasks (no Gemini)...' });
                         await chrome.tabs.update(labourTab.id, { url: `http://${LABOUR_HOST}/tasks/assigned` });
@@ -1231,7 +1279,7 @@ const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch =
                         await sendToTabWithTimeout(labourTab.id, { type: 'WAIT_TASKS_READY', timeoutMs: 25000 }, 30000);
                         continue;
                     } else {
-                        throw new Error(failRes?.error || 'Task fail scan fail hua.');
+                        throw new Error(failRes?.error || 'Task fail / Marked wrong scan fail hua.');
                     }
                 } else {
                     await addLog(
@@ -1247,6 +1295,7 @@ const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch =
                             if (!swRes.ok) throw new Error(swRes.error);
                             taskFailPhase = 'fail_only';
                             justOpenedTaskFail = false;
+                            batchReturnSentForAccount = '';
                             await sleep(1200);
                             continue;
                         }
@@ -1397,6 +1446,7 @@ const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch =
                     sessionKey: state.sessionKey,
                     onlyTaskFailMode,
                     taskFailPhase,
+                    batchReturnSentForAccount,
                     firstClipSig: state.firstClipSig || '',
                     step: 'START',
                     promptText: '',
