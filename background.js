@@ -824,7 +824,9 @@ const openNewChatAndSendMasterPrompt = async (geminiTabId, labourTabId = null) =
     }
 
     await ensureInjected(geminiTabId, 'gemini.js');
-    const promptWithAck = `${masterPrompt}\n\nConfirm you have read and understood all rules above by replying with ONLY: READY`;
+    const promptWithAck = /ONLY:\s*READY\s*$/i.test(masterPrompt)
+        ? masterPrompt
+        : `${masterPrompt}\n\nConfirm you have read and understood all rules above by replying with ONLY: READY`;
     const sendRes = await sendToTabWithTimeout(
         geminiTabId,
         {
@@ -851,10 +853,7 @@ const saveAccounts = async () => {
     await chrome.storage.local.set({ accountQueue }).catch(() => {});
 };
 
-const normalizeLabourUsername = (raw) => {
-    const s = String(raw || '').trim();
-    return /^\d+$/.test(s) ? `sky loon text_${s}` : s;
-};
+const normalizeLabourUsername = (raw) => String(raw || '').trim();
 
 const getMaskedAccounts = () =>
     accountQueue.map((a) => ({ id: a.id, username: normalizeLabourUsername(a.username), status: a.status }));
@@ -1096,7 +1095,9 @@ const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch =
             if (masterPrompt) {
                 await chrome.tabs.update(geminiTab.id, { active: true });
                 await sleep(500);
-                const promptWithAck = `${masterPrompt}\n\nConfirm you have read and understood all rules above by replying with ONLY: READY`;
+                const promptWithAck = /ONLY:\s*READY\s*$/i.test(masterPrompt)
+                    ? masterPrompt
+                    : `${masterPrompt}\n\nConfirm you have read and understood all rules above by replying with ONLY: READY`;
                 const primeRes = await sendToTabWithTimeout(
                     geminiTab.id,
                     { type: 'SEND_MASTER_PROMPT', promptText: promptWithAck, timeoutMs: 90000 },

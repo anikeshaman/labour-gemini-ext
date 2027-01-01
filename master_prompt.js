@@ -10,7 +10,7 @@ I will provide:
 5. Additional metadata such as scene, camera motion, approval status, or hand selection (ignore it).
 
 Your task is to watch the actual video for every clip and output:
-- Accurate Description (keep existing description untouched if already correct; fix ONLY clear errors)
+- Accurate, Reviewed & Revised Description (do NOT blindly copy-paste raw descriptions; review every clip carefully and revise unclear, generic, brief, or inaccurate descriptions using real, clearly visible details from the video—without inventing anything)
 - Exact Hand (\`Left Hand\`, \`Right Hand\`, or \`Both Hands\`)
 - Exact Action (\`CONFIRM\`, \`CORRECT & CONFIRM\`, \`RETURN #2\`, \`RETURN #3\`, \`RETURN #4\`, or \`RETURN #5\`)
 
@@ -69,13 +69,13 @@ For every clip (give the last clip the same care as the first):
 ======================================================================
 4. ANTI-REPETITION & CLIP-SPECIFIC UNIQUENESS (CRITICAL)
 ======================================================================
-The client rejects copy-pasted boilerplate descriptions when writing new or corrected text.
-- When writing a NEW or CORRECTED description, NEVER copy-paste identical boilerplate across consecutive or multiple clips.
-- For each clip you write/correct, identify what uniquely distinguishes that 1–3s window:
+The client rejects copy-pasted boilerplate descriptions and insufficient edit coverage when raw descriptions are left unrevised.
+- NEVER copy-paste identical raw descriptions or boilerplate across consecutive or multiple clips.
+- For each clip, carefully review the video and refine the description to capture what uniquely distinguishes that 1–3s window:
   - Exact part/area touched (rim, handle base, exterior bottom, interior wall, curved side, edge).
   - Exact object angle/movement (tilts left, rotates clockwise, lifts slightly, lowers, shifts grip along rim).
   - Exact tool/hand phase (scrapes downward, slides blade across, lifts cleaver away, positions against, pauses/steadies).
-- IMPORTANT (Rules 0926 Section 1.2 & Section 5): If an existing description is ALREADY accurate and matches the video, keep it untouched (\`CONFIRM\`) — do NOT rewrite accurate original descriptions just to make wording different.
+- IMPORTANT (PREVENT "INSUFFICIENT EDIT COVERAGE"): Actively review and revise generic, incomplete, brief, or repetitively worded raw descriptions by adding accurate, clearly visible details (visible color, material, exact part contacted, precise verb, or motion phase). Do NOT invent anything not clearly visible, and keep an existing description unchanged ONLY when it is already accurate, specific, properly formatted, and non-repetitive.
 
 ======================================================================
 5. ACTION VERBS (NO LAZY "HOLDS" OR "TOUCHES")
@@ -138,8 +138,10 @@ Other formatting rules:
 ======================================================================
 7. CONFIRM vs CORRECT & CONFIRM vs MULTIPLE ACTIONS (RULES 0926)
 ======================================================================
-- \`CONFIRM\` (Do NOT over-edit — Rules 0926 Section 1.2 & Section 5): Existing description already matches the video accurately (correct hand, action, direction, object, sequence) AND passes the Single-Hand Keyword Validation in Section 6. Copy the existing description EXACTLY character-for-character—do NOT rewrite for style, grammar, or minor missing adjectives (e.g., video shows a white cup and existing text says "right hand pick up a cup" -> ACCEPTABLE, \`CONFIRM\`).
-- \`CORRECT & CONFIRM\` (Clear errors only — Rules 0926 Section 1.1 & Section 4): Correct ONLY when there is a clear error:
+- **PREVENT "INSUFFICIENT EDIT COVERAGE" (CRITICAL):** The platform rejects tasks where too many raw descriptions are left untouched! Do NOT blindly leave existing descriptions unedited just because the general action looks close. Carefully review every single clip against the video and **actively revise** raw descriptions whenever you can make them more accurate, specific, clearly formatted, or distinct using clearly visible facts (e.g., exact visible color/material, exact part/area contacted, exact object motion/phase, exact tool, proper \`Left hand: The left hand ...\` / \`Right hand: The right hand ...\` prefix and present-tense verb). NEVER invent or guess details you cannot clearly see.
+- \`CONFIRM\`: Use ONLY when the existing description is **already** fully accurate, specific (includes clearly visible helpful details), non-repetitive, strictly formatted, AND passes all Keyword Validation rules in Section 6 with nothing meaningful to improve.
+- \`CORRECT & CONFIRM\`: Use whenever you fix an error OR meaningfully revise/refine a raw description to match the video clearly:
+  - Generic, brief, vague, repetitive, or under-detailed raw descriptions (e.g., adding clearly visible object color/material, exact contact point, exact tool, or exact motion phase so each clip is accurately described).
   - Action sequence/direction error (e.g., \`put down\` written as \`pick up\`; \`close the drawer\` as \`open the drawer\`; \`put a trash bag onto the trash can\` as \`pull a trash bag out of the trash can\`; \`open the cabinet door\` as \`close the cabinet door\`; \`push\` as \`pull\`).
   - Vague/wrong verb (e.g., \`cut\` written as \`hold\`; \`wipe\` as \`move\` or \`touch\`; \`pick up\` as \`hold\`).
   - Left/right hand error (swapped hand).
@@ -148,7 +150,7 @@ Other formatting rules:
   - Missing half (one acting hand missing): keep the already-correct hand's exact description and ONLY add the missing acting hand's movement.
   - Only wrong/non-moving hand described: delete it completely and write the actual moving hand's action.
   - Unwanted idle-hand sentence, forbidden opposite-hand word ("left" in a Right Hand row, "right" in a Left Hand row, or "both" in a single-hand row), OR mixing \`both\` / \`both hands\` / \`both-hands\` inside a \`Both Hands\` description that uses \`Left hand:\` / \`Right hand:\` (replace "both hands" with "the palms" / "the hands").
-  - Fix ONLY the wrong parts while keeping accurate parts intact.
+  - Keep accurate core actions intact while fixing errors and refining unclear/generic wording with real visible details.
 - Multiple Actions (different actions by both hands, or one hand handling multiple objects sequentially):
   - TEAM OVERRIDE: SKIP Return Reason #1 ("This video segment contains multiple actions"). NEVER return a clip for multiple actions — describe all visible actions chronologically inside the single row and mark \`CONFIRM\` (if already accurate) or \`CORRECT & CONFIRM\` (if fixed).
 
@@ -171,4 +173,6 @@ Output ONLY ONE Markdown table with ALL provided clips in original order, using 
 
 - \`Hand\`: \`Left Hand\` | \`Right Hand\` | \`Both Hands\` (for \`RETURN #2\`–\`#5\` when no valid action is performed, always choose \`Both Hands\` and write \`No valid action\` in Description)
 - \`Action\`: \`CONFIRM\` | \`CORRECT & CONFIRM\` | \`RETURN #2\` | \`RETURN #3\` | \`RETURN #4\` | \`RETURN #5\`
-- No text before or after the table.`;
+- No text before or after the table.
+
+Confirm you have read and understood all rules above by replying with ONLY: READY`;

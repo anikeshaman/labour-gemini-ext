@@ -267,22 +267,30 @@
 
         if (!editor) return { ok: false, error: 'Gemini prompt box nahi mila.' };
 
-        editor.focus();
-        await sleep(200);
+        const clearEditor = async () => {
+            editor.focus();
+            try {
+                const sel = window.getSelection();
+                const range = document.createRange();
+                range.selectNodeContents(editor);
+                sel.removeAllRanges();
+                sel.addRange(range);
+                document.execCommand('delete', false);
+            } catch (_) {}
+            await sleep(100);
+        };
 
-        // Select all + clear existing draft text
-        try {
-            const sel = window.getSelection();
-            const range = document.createRange();
-            range.selectNodeContents(editor);
-            sel.removeAllRanges();
-            sel.addRange(range);
-            document.execCommand('delete', false);
-        } catch (_) {}
-        await sleep(100);
+        const compactLen = (s) => String(s || '').replace(/\s+/g, ' ').trim().length;
+        const expectedLen = compactLen(text);
+        const isCompleteEnough = () => {
+            const actualLen = compactLen(editor.innerText || editor.textContent || '');
+            return actualLen > 0 && actualLen >= Math.floor(expectedLen * 0.95);
+        };
 
-        // Synthetic paste preserves newlines cleanly without triggering Enter-to-send
-        let inserted = false;
+        const waitMs = text.length > 5000 ? 450 : 250;
+        await clearEditor();
+
+        // Method 1: Synthetic paste preserves full text & newlines cleanly without triggering Enter-to-send
         try {
             const dt = new DataTransfer();
             dt.setData('text/plain', text);
@@ -292,22 +300,50 @@
                 cancelable: true,
             });
             editor.dispatchEvent(pasteEvt);
-            await sleep(250);
-            inserted = (editor.innerText || '').trim().length > 0;
+            await sleep(waitMs);
         } catch (_) {}
 
-        if (!inserted) {
+        // Method 2: If empty or truncated, retry with execCommand('insertText')
+        if (!isCompleteEnough()) {
+            await clearEditor();
             try {
-                inserted = document.execCommand('insertText', false, text);
-                editor.dispatchEvent(new Event('input', { bubbles: true }));
-                await sleep(250);
+                document.execCommand('insertText', false, text);
+                editor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste', data: text }));
+                await sleep(waitMs);
             } catch (_) {}
         }
 
-        if (!inserted && (editor.innerText || '').trim().length === 0) {
+        // Method 3: If still incomplete, populate paragraph nodes directly so zero characters are lost
+        if (!isCompleteEnough()) {
+            await clearEditor();
+            try {
+                editor.innerHTML = '';
+                const lines = String(text || '').split(/\r?\n/);
+                const frag = document.createDocumentFragment();
+                for (const line of lines) {
+                    const p = document.createElement('p');
+                    if (line) p.textContent = line;
+                    else p.appendChild(document.createElement('br'));
+                    frag.appendChild(p);
+                }
+                editor.appendChild(frag);
+                editor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste' }));
+                editor.dispatchEvent(new Event('change', { bubbles: true }));
+                await sleep(waitMs);
+            } catch (_) {}
+        }
+
+        const actualFinalLen = compactLen(editor.innerText || editor.textContent || '');
+        if (actualFinalLen === 0) {
             return { ok: false, error: 'Prompt box me text insert nahi ho saka.' };
         }
-        return { ok: true };
+        if (expectedLen > 200 && actualFinalLen < Math.floor(expectedLen * 0.9)) {
+            return {
+                ok: false,
+                error: `Prompt poora paste nahi hua (${actualFinalLen}/${expectedLen} chars). Retry karo.`,
+            };
+        }
+        return { ok: true, length: actualFinalLen };
     };
 
     const pickBestTableHtml = (container) => {

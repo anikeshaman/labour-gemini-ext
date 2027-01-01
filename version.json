@@ -1,6 +1,6 @@
 {
-  "version": "2.0.6",
-  "notes": "Live LABOUR ID tracking for Admin dashboard (auto-detected from header & queue) + Rater Name / LABOUR ID filter in Admin Extension tab.",
+  "version": "2.0.7",
+  "notes": "Updated full Master Prompt with insufficient-edit-coverage rules, verified complete prompt paste (no truncation), and removed automatic sky loon text_ prefix (enter full Account ID & Password).",
   "download_url": "https://github.com/anikeshaman/labour-gemini-ext/releases/latest",
-  "zip_url": "https://github.com/anikeshaman/labour-gemini-ext/releases/download/v2.0.6/Dense_AI_v2.0.6.zip"
+  "zip_url": "https://github.com/anikeshaman/labour-gemini-ext/releases/download/v2.0.7/Dense_AI_v2.0.7.zip"
 }
