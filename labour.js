@@ -219,6 +219,7 @@
             maxClipEndSec,
             firstClipSig,
             labourId,
+            hasFailOrWrongBadge: detectWorkspaceFailOrWrong(),
         };
     };
 
@@ -266,13 +267,84 @@
         return Array.from(spinners).some((el) => isBtnVisible(el));
     };
 
-    const TASK_FAIL_OR_WRONG_RE = /\btask\s*fail\b|\bmarked?\s*wrong\b/i;
+    const TASK_FAIL_RE = /\btask[\s_-]*fail(?:ed)?\b/i;
+    const MARKED_WRONG_RE = /\bmark(?:ed)?[\s_-]*wrong\b/i;
+    const TASK_FAIL_OR_WRONG_RE = /\btask[\s_-]*fail(?:ed)?\b|\bmark(?:ed)?[\s_-]*wrong\b/i;
 
-    const getTaskFlagLabel = (rowText) => {
+    const getElementCombinedText = (el) => {
+        if (!el) return '';
+        let txt = (el.innerText || el.textContent || '');
+        const attrNodes = el.querySelectorAll('[title], [aria-label], [data-tooltip], [data-status]');
+        for (const n of attrNodes) {
+            const extra = [
+                n.getAttribute('title'),
+                n.getAttribute('aria-label'),
+                n.getAttribute('data-tooltip'),
+                n.getAttribute('data-status'),
+            ].filter(Boolean).join(' ');
+            if (extra) txt += ' ' + extra;
+        }
+        return txt.replace(/\s+/g, ' ').trim();
+    };
+
+    const hasRedHighlightBg = (el) => {
+        const checkOne = (node) => {
+            if (!node) return false;
+            try {
+                const bg = window.getComputedStyle(node).backgroundColor || '';
+                const m = bg.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)/i);
+                if (!m) return false;
+                const r = Number(m[1]), g = Number(m[2]), b = Number(m[3]);
+                const a = m[4] === undefined ? 1 : Number(m[4]);
+                if (a < 0.08) return false;
+                return r >= 65 && r > g * 1.5 && r > b * 1.5;
+            } catch (_) {
+                return false;
+            }
+        };
+        if (checkOne(el)) return true;
+        if (el && el.children) {
+            const max = Math.min(el.children.length, 8);
+            for (let i = 0; i < max; i++) {
+                if (checkOne(el.children[i])) return true;
+            }
+        }
+        return false;
+    };
+
+    const getTaskFlagInfo = (row) => {
+        if (!row) return { flagged: false, label: '', rowText: '' };
+        const rowText = getElementCombinedText(row);
         const flags = [];
-        if (/\btask\s*fail\b/i.test(rowText)) flags.push('Task fail');
-        if (/\bmarked?\s*wrong\b/i.test(rowText)) flags.push('Marked wrong');
-        return flags.join(' + ');
+        if (TASK_FAIL_RE.test(rowText)) flags.push('Task fail');
+        if (MARKED_WRONG_RE.test(rowText)) flags.push('Marked wrong');
+        const isRed = flags.length === 0 && hasRedHighlightBg(row);
+        if (isRed) flags.push('Red fail row');
+        return {
+            flagged: flags.length > 0,
+            hasFail: TASK_FAIL_RE.test(rowText) || isRed,
+            hasWrong: MARKED_WRONG_RE.test(rowText),
+            label: flags.join(' + '),
+            rowText: rowText.slice(0, 140),
+        };
+    };
+
+    const detectWorkspaceFailOrWrong = () => {
+        if (findVisiblePasswordInput() || !location.pathname.includes('/workspace/label')) return '';
+        const badges = Array.from(
+            document.querySelectorAll('.badge, .tag, .status, .pill, [class*="badge"], [class*="tag"], [class*="status"], [class*="fail"], [class*="error"]')
+        );
+        for (const el of badges) {
+            if (!isBtnVisible(el)) continue;
+            // Skip rule guide / markdown instructions area
+            if (el.closest('.rules, [class*="rule"], .markdown')) continue;
+            const txt = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+            if (!txt || txt.length > 45) continue;
+            if (TASK_FAIL_OR_WRONG_RE.test(txt)) {
+                return txt;
+            }
+        }
+        return '';
     };
 
     const waitForTasksListReady = async (timeoutMs = 25000) => {
@@ -288,17 +360,20 @@
             const loading = isTasksListLoading();
             const captionBtns = getVisibleCaptionButtons();
             if (!loading && captionBtns.length > 0) {
-                await sleep(350);
+                // Allow badges & row colors to settle before scanning
+                await sleep(700);
                 const finalBtns = getVisibleCaptionButtons();
                 let failCount = 0;
                 let wrongCount = 0;
+                let flaggedCount = 0;
                 for (const btn of finalBtns) {
                     const row = findRowForCaptionBtn(btn);
-                    const rowTxt = row?.innerText || row?.textContent || '';
-                    if (/\btask\s*fail\b/i.test(rowTxt)) failCount++;
-                    if (/\bmarked?\s*wrong\b/i.test(rowTxt)) wrongCount++;
+                    const info = getTaskFlagInfo(row);
+                    if (info.hasFail) failCount++;
+                    if (info.hasWrong) wrongCount++;
+                    if (info.flagged) flaggedCount++;
                 }
-                return { ok: true, captionCount: finalBtns.length, failCount, wrongCount };
+                return { ok: true, captionCount: finalBtns.length, failCount, wrongCount, flaggedCount };
             }
 
             // If table has rows (even without Caption buttons) or explicit empty text, wait briefly to confirm settled
@@ -320,7 +395,8 @@
         return { ok: true, timedOut: true, captionCount: captionBtns.length, failCount: 0, wrongCount: 0 };
     };
 
-    const clickFirstCaptionTask = async () => {
+    const clickFirstCaptionTask = async (opts = {}) => {
+        const forbidFailOrWrong = Boolean(opts && opts.forbidFailOrWrong);
         const findCaptionBtn = () => getVisibleCaptionButtons()[0] || null;
 
         // Always wait for API rows to finish rendering before scanning!
@@ -335,12 +411,19 @@
                 btn = findCaptionBtn();
             }
             if (btn) {
+                const row = findRowForCaptionBtn(btn);
+                const flagInfo = getTaskFlagInfo(row);
                 btn.scrollIntoView({ behavior: 'instant', block: 'center' });
                 await sleep(120);
                 btn.click();
                 const ok = await waitFor(() => location.pathname.includes('/workspace/label'), 20000, 300);
                 if (ok) await sleep(1200);
-                return { ok: Boolean(ok) };
+                return {
+                    ok: Boolean(ok),
+                    isFlaggedFail: Boolean(forbidFailOrWrong && flagInfo.flagged),
+                    flagLabel: flagInfo.label,
+                    rowText: flagInfo.rowText,
+                };
             }
 
             const nextBtn = findPaginationNextBtn();
@@ -386,13 +469,21 @@
         if (tr) return tr;
         const roleRow = btn.closest('[role="row"]');
         if (roleRow) return roleRow;
+
+        // Walk up CSS Grid/Flex row containers (stop before enclosing multiple Caption buttons!)
         let cur = btn.parentElement;
-        for (let i = 0; i < 6 && cur && cur !== document.body; i++) {
+        let best = btn.parentElement || btn;
+        for (let i = 0; i < 10 && cur && cur !== document.body; i++) {
+            const captionInside = Array.from(cur.querySelectorAll('button, a')).filter(
+                (el) => /^caption$/i.test((el.textContent || '').trim())
+            ).length;
+            if (captionInside > 1) break;
+            best = cur;
             const txt = (cur.textContent || '').trim();
-            if (/_task_\d+/i.test(txt) && txt.length < 600) return cur;
+            if (/_task_\d+/i.test(txt) && txt.length < 1500) return cur;
             cur = cur.parentElement;
         }
-        return btn.parentElement || btn;
+        return best;
     };
 
     const extractLatestBatchReturn = async () => {
@@ -511,9 +602,9 @@
             for (const btn of captionBtns) {
                 scanned++;
                 const row = findRowForCaptionBtn(btn);
-                const rowText = (row?.innerText || row?.textContent || '').replace(/\s+/g, ' ').trim();
-                if (TASK_FAIL_OR_WRONG_RE.test(rowText)) {
-                    return { btn, rowText: rowText.slice(0, 140), flagLabel: getTaskFlagLabel(rowText), scanned };
+                const info = getTaskFlagInfo(row);
+                if (info.flagged) {
+                    return { btn, rowText: info.rowText, flagLabel: info.label, scanned };
                 }
             }
             return { btn: null, scanned };
@@ -2206,7 +2297,7 @@
                         sendResponse(await waitForTasksListReady(msg.timeoutMs || 25000));
                         break;
                     case 'CLICK_FIRST_CAPTION':
-                        sendResponse(await clickFirstCaptionTask());
+                        sendResponse(await clickFirstCaptionTask(msg.opts || {}));
                         break;
                     case 'CLICK_TASK_FAIL_FIRST':
                         sendResponse(await clickNextTaskFailTask());

@@ -1,6 +1,6 @@
 {
-  "version": "2.0.8",
-  "notes": "Only Task Fail Fix now also fixes Marked wrong rows and auto-pastes the latest Batch Returns feedback into a New Gemini Chat right after the Master Prompt.",
+  "version": "2.0.9",
+  "notes": "Fixed Task fail / Marked wrong rows being direct-submitted in Phase 2 (deep row finder, red-row & badge detection, hard Phase 2 safety guard routing flagged rows to Gemini) + Auto-ID switch skip-current-ID fix.",
   "download_url": "https://github.com/anikeshaman/labour-gemini-ext/releases/latest",
-  "zip_url": "https://github.com/anikeshaman/labour-gemini-ext/releases/download/v2.0.8/Dense_AI_v2.0.8.zip"
+  "zip_url": "https://github.com/anikeshaman/labour-gemini-ext/releases/download/v2.0.9/Dense_AI_v2.0.9.zip"
 }

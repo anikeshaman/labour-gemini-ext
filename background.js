@@ -978,16 +978,20 @@ chrome.runtime.onStartup?.addListener(() => {
 });
 
 const trySwitchToNextAccount = async (labourTabId, alreadyOnLogin = false) => {
+    // Mark current active account (AND any pending queue entry matching currently logged-in LABOUR ID) done
+    const curNorm = String(activeLabourId || '').trim().toLowerCase();
+    for (const a of accountQueue) {
+        if (a.status === 'active') a.status = 'done';
+        if (curNorm && a.status === 'pending' && normalizeLabourUsername(a.username).toLowerCase() === curNorm) {
+            a.status = 'done';
+        }
+    }
+    await saveAccounts();
+
     const nextAcc = accountQueue.find((a) => a.status === 'pending');
     if (!nextAcc) {
         return { ok: false, noMoreAccounts: true, error: 'Queue me koi pending LABOUR ID nahi hai.' };
     }
-
-    // Mark current active account done
-    for (const a of accountQueue) {
-        if (a.status === 'active') a.status = 'done';
-    }
-    await saveAccounts();
 
     await chrome.tabs.update(labourTabId, { active: true });
     await sleep(250);
@@ -1050,6 +1054,7 @@ const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch =
         const onlyTaskFailMode = Boolean(modeOpts.onlyTaskFailMode || (savedCp && savedCp.onlyTaskFailMode));
         let taskFailPhase = savedCp && savedCp.taskFailPhase ? savedCp.taskFailPhase : 'fail_only';
         let justOpenedTaskFail = Boolean(savedCp && savedCp.onlyTaskFailMode && savedCp.taskFailPhase !== 'submit_rest');
+        let forceGeminiThisTask = false;
         let batchReturnSentForAccount = savedCp && savedCp.batchReturnSentForAccount ? savedCp.batchReturnSentForAccount : '';
 
         const maxTasks =
@@ -1287,7 +1292,14 @@ const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch =
                             ? `Phase 2: Agla remaining Caption task khol raha hoon (${readyList?.captionCount ?? '?'} visible, no Gemini)...`
                             : 'Tasks list par hoon — pehla Caption task open kar raha hoon...'
                     );
-                    const openRes = await sendToTabWithTimeout(labourTab.id, { type: 'CLICK_FIRST_CAPTION' }, 90000);
+                    const openRes = await sendToTabWithTimeout(
+                        labourTab.id,
+                        {
+                            type: 'CLICK_FIRST_CAPTION',
+                            opts: { forbidFailOrWrong: Boolean(onlyTaskFailMode && taskFailPhase === 'submit_rest') },
+                        },
+                        90000
+                    );
                     if (!openRes || !openRes.ok) {
                         if (settings.autoSwitchAccount && accountQueue.some((a) => a.status === 'pending')) {
                             await addLog('Is ID ke saare Caption tasks khatam — next ID switch kar raha hoon...');
@@ -1295,6 +1307,7 @@ const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch =
                             if (!swRes.ok) throw new Error(swRes.error);
                             taskFailPhase = 'fail_only';
                             justOpenedTaskFail = false;
+                            forceGeminiThisTask = false;
                             batchReturnSentForAccount = '';
                             await sleep(1200);
                             continue;
@@ -1305,6 +1318,11 @@ const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch =
                         await setLabourBadge(labourTab.id, `✅ Done (${doneCount})`, '#15803d', false);
                         await notifyUser('All IDs Done', 'No more pending Caption tasks left.', 2);
                         break;
+                    }
+                    if (openRes.isFlaggedFail) {
+                        forceGeminiThisTask = true;
+                        justOpenedTaskFail = true;
+                        await addLog(`🛡 SAFETY GUARD: ${openRes.flagLabel || 'Task fail/Marked wrong'} mila Phase 2 me — direct submit roka! Normal Gemini flow chala raha hoon...`);
                     }
                 }
             } else if (!state.onWorkspace) {
@@ -1330,8 +1348,15 @@ const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch =
             const taskId = state.taskId;
             await setStats({ lastTask: taskId });
 
+            // Secondary workspace guard: if opened task itself shows a Task fail / Marked wrong badge, NEVER fast-submit!
+            if (onlyTaskFailMode && taskFailPhase === 'submit_rest' && !forceGeminiThisTask && state.hasFailOrWrongBadge) {
+                forceGeminiThisTask = true;
+                justOpenedTaskFail = true;
+                await addLog(`🛡 SAFETY GUARD (Workspace): "${state.hasFailOrWrongBadge}" badge dikha — direct submit roka! Normal Gemini flow chala raha hoon...`);
+            }
+
             // Phase 2 of Only Task Fail Fix: fast submit WITHOUT Gemini (leave Returned clips untouched!)
-            if (onlyTaskFailMode && taskFailPhase === 'submit_rest') {
+            if (onlyTaskFailMode && taskFailPhase === 'submit_rest' && !forceGeminiThisTask) {
                 if (state.noClips || state.totalCards === 0) {
                     await addLog(`Phase 2 skipping empty task: ${taskId} ("No action clips yet")`);
                     const navRes = await sendToTab(labourTab.id, {
@@ -1714,8 +1739,8 @@ const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch =
             // STEP 5: Direct Submit & Next (with pending-clip re-check + Submit labels -> Back fallback)
             await sleep(500);
             await addLog(
-                onlyTaskFailMode
-                    ? 'Task fail fixed! Submit labels → Back try kar raha hoon...'
+                onlyTaskFailMode && (taskFailPhase === 'fail_only' || forceGeminiThisTask)
+                    ? 'Task fail / Marked wrong fixed! Submit labels → Back try kar raha hoon...'
                     : 'Sab sahi hai! Clicking Submit & Next (auto-recovery enabled)...'
             );
             const subRes = await sendToTabWithTimeout(
@@ -1728,7 +1753,7 @@ const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch =
                         tableHtml: cp.gemRes?.tableHtml || '',
                         plainText: cp.gemRes?.plainText || '',
                         autoSubmitActions: settings.autoSubmitActions,
-                        preferSubmitLabelsBack: Boolean(onlyTaskFailMode && taskFailPhase === 'fail_only'),
+                        preferSubmitLabelsBack: Boolean(onlyTaskFailMode && (taskFailPhase === 'fail_only' || forceGeminiThisTask)),
                         timeoutMs: 25000,
                     },
                 },
@@ -1738,14 +1763,16 @@ const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch =
                 throw new Error(subRes?.error || 'Submit & Next / Submit labels fail hua.');
             }
 
+            const wasGuardedFail = forceGeminiThisTask;
             doneCount++;
             justOpenedTaskFail = false;
+            forceGeminiThisTask = false;
             await clearCheckpoint();
             await setStats({ submitted: stats.submitted + 1 });
             await addLog(`Task #${doneCount} done via ${subRes.method || 'Submit & Next'}!`);
 
-            // In Task-Fail Phase 1, always return to /tasks/assigned so non-fail tasks never hit Gemini!
-            if (onlyTaskFailMode && taskFailPhase === 'fail_only' && !subRes.returnedToList) {
+            // In Task-Fail Phase 1 (or safety-guarded Phase 2 task), always return to /tasks/assigned!
+            if (onlyTaskFailMode && (taskFailPhase === 'fail_only' || wasGuardedFail) && !subRes.returnedToList) {
                 await addLog('Phase 1: Tasks list par wapas ja raha hoon (next Task fail check)...');
                 const backRes = await sendToTab(labourTab.id, { type: 'RETURN_TO_TASK_LIST' });
                 if (!backRes || !backRes.ok) {
