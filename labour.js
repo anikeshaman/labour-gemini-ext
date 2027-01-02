@@ -340,7 +340,7 @@
             if (el.closest('.rules, [class*="rule"], .markdown')) continue;
             const txt = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
             if (!txt || txt.length > 45) continue;
-            if (TASK_FAIL_OR_WRONG_RE.test(txt)) {
+            if (TASK_FAIL_OR_WRONG_RE.test(txt) || /\binsufficient\s+edit(?:\s+coverage)?\b/i.test(txt)) {
                 return txt;
             }
         }

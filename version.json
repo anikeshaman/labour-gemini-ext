@@ -1,6 +1,6 @@
 {
-  "version": "2.0.9",
-  "notes": "Fixed Task fail / Marked wrong rows being direct-submitted in Phase 2 (deep row finder, red-row & badge detection, hard Phase 2 safety guard routing flagged rows to Gemini) + Auto-ID switch skip-current-ID fix.",
+  "version": "2.1.0",
+  "notes": "Auto Gemini Fast/Thinking mode switcher (Thinking on Task fail / Marked wrong / Insufficient edit coverage, Fast on normal tasks, safe quota fallback + popup toggle) & updated full Master Prompt (3+ sequential actions + closing-action check).",
   "download_url": "https://github.com/anikeshaman/labour-gemini-ext/releases/latest",
-  "zip_url": "https://github.com/anikeshaman/labour-gemini-ext/releases/download/v2.0.9/Dense_AI_v2.0.9.zip"
+  "zip_url": "https://github.com/anikeshaman/labour-gemini-ext/releases/download/v2.1.0/Dense_AI_v2.1.0.zip"
 }

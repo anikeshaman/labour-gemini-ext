@@ -5,6 +5,7 @@ const DEFAULT_SETTINGS = {
     autoRotateChat: true,
     rotateChatEvery: 50,
     autoSwitchAccount: true,
+    autoThinkingOnFail: true,
     desktopAlerts: true,
 };
 
@@ -19,6 +20,7 @@ const loadSettings = async () => {
     el('optAutoRotate').checked = Boolean(s.autoRotateChat);
     el('optRotateEvery').value = Math.max(1, Number(s.rotateChatEvery || 50));
     el('optAutoSwitch').checked = Boolean(s.autoSwitchAccount);
+    el('optAutoThinking').checked = s.autoThinkingOnFail !== false;
     el('optAlerts').checked = s.desktopAlerts !== false;
 };
 
@@ -33,6 +35,7 @@ const saveSettings = async () => {
             autoRotateChat: el('optAutoRotate').checked,
             rotateChatEvery: rotateVal,
             autoSwitchAccount: el('optAutoSwitch').checked,
+            autoThinkingOnFail: el('optAutoThinking').checked,
             desktopAlerts: el('optAlerts').checked,
         },
     });
@@ -357,7 +360,7 @@ el('btnResetAcc').addEventListener('click', async () => {
     renderStatus();
 });
 
-['optAutoActions', 'optAutoNext', 'optSkipEmpty', 'optAutoRotate', 'optRotateEvery', 'optAutoSwitch', 'optAlerts'].forEach((id) => {
+['optAutoActions', 'optAutoNext', 'optSkipEmpty', 'optAutoRotate', 'optRotateEvery', 'optAutoSwitch', 'optAutoThinking', 'optAlerts'].forEach((id) => {
     el(id).addEventListener('change', saveSettings);
 });
 

@@ -292,6 +292,7 @@ const DEFAULT_SETTINGS = {
     autoRotateChat: true,
     rotateChatEvery: 50, // Auto open New Gemini Chat + send Master Prompt every 50 videos
     autoSwitchAccount: true, // Auto logout & login next queued LABOUR ID when current ID has no tasks
+    autoThinkingOnFail: true, // Auto switch Gemini to Thinking on Task fail / Marked wrong / Insufficient edit (Fast for normal)
     desktopAlerts: true,     // Chrome OS desktop popup notifications
     delayBetweenTasksMs: 2000,
     maxTasks: 0, // 0 = unlimited
@@ -1576,7 +1577,24 @@ const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch =
                     cp.step = 'GEMINI_WAITING';
                     await saveCheckpoint(cp);
 
-                    await addLog(`Gemini par bhej raha hoon (${vidRes.filename})...`);
+                    const targetModel = settings.autoThinkingOnFail === false
+                        ? ''
+                        : (
+                            (onlyTaskFailMode && (taskFailPhase === 'fail_only' || forceGeminiThisTask)) ||
+                            Boolean(state.hasFailOrWrongBadge)
+                        )
+                            ? 'thinking'
+                            : 'fast';
+                    const respTimeoutMs = targetModel === 'thinking' ? 360000 : 240000;
+                    const pollMaxMs = targetModel === 'thinking' ? 660000 : 540000;
+
+                    await addLog(
+                        targetModel === 'thinking'
+                            ? `🧠 Thinking mode target (Task fail / Marked wrong) — Gemini par bhej raha hoon (${vidRes.filename})...`
+                            : targetModel === 'fast'
+                                ? `⚡ Fast mode target — Gemini par bhej raha hoon (${vidRes.filename})...`
+                                : `Gemini par bhej raha hoon (${vidRes.filename})...`
+                    );
                     const startRes = await sendToTabWithTimeout(
                         geminiTab.id,
                         {
@@ -1584,8 +1602,9 @@ const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch =
                             videoUrl: state.videoUrl,
                             sessionKey: state.sessionKey,
                             promptText: cp.promptText,
+                            targetModel,
                             uploadTimeoutMs: 240000,
-                            responseTimeoutMs: 240000,
+                            responseTimeoutMs: respTimeoutMs,
                         },
                         20000
                     );
@@ -1594,7 +1613,6 @@ const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch =
                     }
 
                     const pollStart = Date.now();
-                    const pollMaxMs = 540000; // 9 min hard safety cap
                     let consecutivePollErrs = 0;
                     let lastLoggedPhase = '';
                     while (Date.now() - pollStart < pollMaxMs) {
@@ -1626,10 +1644,11 @@ const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch =
                         if (pollRes.phase && pollRes.phase !== lastLoggedPhase) {
                             lastLoggedPhase = pollRes.phase;
                             const phaseMap = {
+                                switching_model: targetModel === 'thinking' ? '🧠 Switching to Thinking...' : '⚡ Switching to Fast...',
                                 attaching: '📎 Attaching video...',
                                 uploading: '⬆ Uploading to Gemini...',
                                 prompting: '💬 Sending clips...',
-                                waiting: '🤖 Waiting for Gemini...',
+                                waiting: targetModel === 'thinking' ? '🧠 Thinking (Gemini)...' : '🤖 Waiting for Gemini...',
                             };
                             if (phaseMap[pollRes.phase]) {
                                 await setLabourBadge(labourTab.id, phaseMap[pollRes.phase], '#6d28d9', true);
@@ -1642,7 +1661,14 @@ const runLoop = async (overrideMaxTasks = null, resumeMode = false, autoLaunch =
                     }
                     if (!gemRes) {
                         await sendToTab(geminiTab.id, { type: 'CANCEL_WAIT' }).catch(() => {});
-                        throw new Error('Gemini task polling timeout (9m).');
+                        throw new Error(`Gemini task polling timeout (${Math.round(pollMaxMs / 60000)}m).`);
+                    }
+                    if (gemRes.modelInfo && !gemRes.modelInfo.skipped) {
+                        if (gemRes.modelInfo.ok && gemRes.modelInfo.switched) {
+                            await addLog(`Gemini model switched: ${gemRes.modelInfo.from || '?'} → ${gemRes.modelInfo.to || targetModel}`);
+                        } else if (gemRes.modelInfo.fallback) {
+                            await addLog(`⚠ Model switch fallback (${gemRes.modelInfo.reason}) — current model me continue kiya.`);
+                        }
                     }
                     if (gemRes && gemRes.canceled) {
                         if (await handleInterrupt(cp, 'GEMINI_WAITING')) break;

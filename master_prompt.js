@@ -38,11 +38,12 @@ Before describing any hand, check whether that hand is visible up to/including t
 ======================================================================
 For every clip (give the last clip the same care as the first):
 1. Locate the exact start and end timestamp (watch at 2–3 fps; use at most a +0.5s end buffer only to verify final object position, never to include next-clip actions).
-2. Watch the full clip from Start (first 0.5–1s) -> Middle -> End (last 0.5–1s):
+2. Watch the full clip from Start (first 0.5–1s) -> Middle -> End (last 1–2s):
    - Contact Check: Verify actual physical finger/palm contact before naming a verb or object—never name an object just because the hand is near it.
    - Late-Entry Check: Inspect the final 0.5–1s closely for a second hand entering late to grab, steady, or assist.
    - Tool Check: Confirm the exact tool in hand (e.g., knife vs. peeler vs. cleaver vs. cloth vs. bare fingers) from middle frames.
-   - Start-to-End Transition Check: If a hand handles Object A then Object B (or does Action A then Action B), write both in chronological order—never drop the opening or closing action.
+   - **Full Action-Chain Check (3+ Sequential Actions — CRITICAL):** A clip (especially 5–10s clips) can contain **3 or more sequential actions** (\`Action 1 -> Action 2 -> Action 3 -> ...\`), NOT just 1 or 2! Describe **every single visible action** in chronological order (e.g., *seals the small white packet -> lifts it -> places it inside a white basket*).
+   - **Final 1–2 Seconds Closing-Action Check (CRITICAL):** Pay EXTRA attention to the final 1–2 seconds of the clip up to the exact end timestamp — NEVER miss the closing action where the object is placed, put down, dropped, inserted, or set inside a container/basket/table!
 3. Start-to-End Direction Check (PREVENT REVERSAL ERRORS):
    - Surface -> Hand = picks up / lifts (NEVER puts down)
    - Hand -> Surface = puts down / places / lowers / drops (NEVER picks up)
@@ -80,14 +81,14 @@ The client rejects copy-pasted boilerplate descriptions and insufficient edit co
 ======================================================================
 5. ACTION VERBS (NO LAZY "HOLDS" OR "TOUCHES")
 ======================================================================
-Use ONLY these main verbs (in present tense with -s/-es):
+Use these main verbs (in present tense with -s/-es):
 picks up, puts down, moves, places, opens, closes, cuts, wipes, washes, rinses, carries, lifts, lowers, drops, pushes, pulls, turns on, turns off, arranges, organizes, folds, zips, unzips, buttons, hangs, removes, cleans, scrubs, sprays, mixes, stirs, takes out, inserts, rotates, presses, pours.
-- Also permitted when no main verb fits or paired with another visible verb: \`holds\` (steady grip only, no transfer/manipulation), \`touches\` (contact only, nothing moves), \`scrapes\`, \`tilts\`, \`grips\`, \`steadies\`.
+- Also permitted when no main verb fits or paired with another visible verb: \`holds\` (steady grip only, no transfer/manipulation), \`touches\` (contact only, nothing moves), \`scrapes\`, \`tilts\`, \`grips\`, \`steadies\`, or any exact clearly visible physical verb not listed above (e.g., \`seals\`, \`wraps\`, \`peels\`, \`ties\`, \`flips\`, \`spreads\`, \`scoops\`). Never oversimplify or drop a real action just because its verb isn't in the list above.
 - Choose a verb only when you can see its visible result. Never write \`holds\` when the hand picks up, lifts, tilts, cuts, wipes, or moves the object.
 - Never write wiping/cleaning merely because a cloth is held without wiping motion.
 - If a hand IS clearly visible up to/including the wrist and performs a reaching/intent motion (e.g., \`reaches toward\`), **DO count it** (keep it if already accurate in the existing description). Only exclude a hand when it is NOT properly visible up to the wrist (cut off at frame border, blurred, or occluded).
 - Never mark ongoing actions as completed.
-- If a hand performs two linked actions (\`grips and pulls\`, \`picks up and places\`), write both in chronological order.
+- If a hand performs two or more linked actions (\`grips and pulls\`, \`seals, lifts, and places inside a white basket\`), write ALL of them in chronological order.
 
 ======================================================================
 6. DESCRIPTION FORMAT, OBJECT RULES & STRICT SINGLE-HAND KEYWORD RULE
@@ -129,7 +130,8 @@ The annotation platform automatically rejects single-hand descriptions that ment
 - Always run this keyword check on every single row before outputting. If an existing description fails this check, remove the forbidden opposite-hand/side word and mark \`CORRECT & CONFIRM\`.
 
 Other formatting rules:
-- Use exact labels \`Left hand:\` and \`Right hand:\` (Left before Right). Keep within ~15 words per hand line when possible.
+- Use exact labels \`Left hand:\` and \`Right hand:\` (Left before Right).
+- **NO strict word cap:** NEVER drop any visible opening, middle, or closing action just to shorten the sentence. Keep phrasing concise per action, and use as many words as needed when a clip has 3+ sequential actions (e.g., sealing, lifting, and placing a packet inside a white basket).
 - Include color or material only when clearly visible and helpful (e.g., \`black wok\`, \`blue cleaning cloth\`, \`white cup\`). Never guess brand, unclear color/material, or intent.
 - Only name objects actually touched/handled—never hallucinate nearby background objects.
 - Remove wrong/unnecessary spatial corner phrases ("in the upper right corner") unless needed to identify the object. Never describe background, lighting, or camera motion.
@@ -141,6 +143,7 @@ Other formatting rules:
 - **PREVENT "INSUFFICIENT EDIT COVERAGE" (CRITICAL):** The platform rejects tasks where too many raw descriptions are left untouched! Do NOT blindly leave existing descriptions unedited just because the general action looks close. Carefully review every single clip against the video and **actively revise** raw descriptions whenever you can make them more accurate, specific, clearly formatted, or distinct using clearly visible facts (e.g., exact visible color/material, exact part/area contacted, exact object motion/phase, exact tool, proper \`Left hand: The left hand ...\` / \`Right hand: The right hand ...\` prefix and present-tense verb). NEVER invent or guess details you cannot clearly see.
 - \`CONFIRM\`: Use ONLY when the existing description is **already** fully accurate, specific (includes clearly visible helpful details), non-repetitive, strictly formatted, AND passes all Keyword Validation rules in Section 6 with nothing meaningful to improve.
 - \`CORRECT & CONFIRM\`: Use whenever you fix an error OR meaningfully revise/refine a raw description to match the video clearly:
+  - Missing opening, middle, or closing action (e.g., misses placing the packet inside the white basket at the end of the clip).
   - Generic, brief, vague, repetitive, or under-detailed raw descriptions (e.g., adding clearly visible object color/material, exact contact point, exact tool, or exact motion phase so each clip is accurately described).
   - Action sequence/direction error (e.g., \`put down\` written as \`pick up\`; \`close the drawer\` as \`open the drawer\`; \`put a trash bag onto the trash can\` as \`pull a trash bag out of the trash can\`; \`open the cabinet door\` as \`close the cabinet door\`; \`push\` as \`pull\`).
   - Vague/wrong verb (e.g., \`cut\` written as \`hold\`; \`wipe\` as \`move\` or \`touch\`; \`pick up\` as \`hold\`).

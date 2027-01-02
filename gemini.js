@@ -89,7 +89,136 @@
         if (!node) return '';
         const content = node.querySelector('message-content, .markdown, .model-response-text');
         const target = content || node;
+        if (target.querySelector && target.querySelector('model-thoughts, .thoughts-container, [data-test-id*="thought" i]')) {
+            const clone = target.cloneNode(true);
+            clone.querySelectorAll('model-thoughts, .thoughts-container, [data-test-id*="thought" i]').forEach((el) => el.remove());
+            const cleaned = (clone.innerText || clone.textContent || '').trim();
+            if (cleaned) return cleaned;
+        }
         return (target.innerText || target.textContent || '').trim();
+    };
+
+    const matchesGeminiModel = (text, targetMode) => {
+        const t = String(text || '').toLowerCase();
+        if (targetMode === 'thinking') {
+            return /\b(thinking|reasoning|deep\s*think|pro)\b/i.test(t);
+        }
+        if (targetMode === 'fast') {
+            return /\b(fast|flash|quickly)\b/i.test(t) && !/\bthinking\b/i.test(t);
+        }
+        return false;
+    };
+
+    const findModelPickerBtn = () => {
+        const explicit = [
+            'button[data-test-id*="bard-mode-menu-button" i]',
+            'bard-mode-switcher button',
+            'button.input-area-switch',
+            'button[aria-label*="switch model" i]',
+            'button[aria-label*="select model" i]',
+            'button[aria-label*="mode picker" i]',
+            'button[aria-label*="model picker" i]',
+        ];
+        for (const sel of explicit) {
+            const hit = Array.from(document.querySelectorAll(sel)).find((el) => isElementTrulyVisible(el));
+            if (hit) return hit;
+        }
+        // Fallback: short visible model button inside composer or top bar
+        const allBtns = Array.from(document.querySelectorAll('button')).filter((el) => {
+            if (!isElementTrulyVisible(el)) return false;
+            const txt = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+            if (!txt || txt.length > 32) return false;
+            return /^(fast|thinking|pro|flash|2\.\d\s*(flash|pro)|3(?:\.\d)?\s*(fast|thinking|pro))$/i.test(txt);
+        });
+        return allBtns[0] || null;
+    };
+
+    const ensureGeminiModel = async (targetMode) => {
+        const mode = String(targetMode || '').trim().toLowerCase();
+        if (mode !== 'fast' && mode !== 'thinking') {
+            return { ok: true, skipped: true };
+        }
+        const pickerBtn = findModelPickerBtn();
+        if (!pickerBtn) {
+            return { ok: false, fallback: true, reason: 'model dropdown nahi mila' };
+        }
+
+        const currentLabel = (pickerBtn.innerText || pickerBtn.textContent || '').replace(/\s+/g, ' ').trim();
+        if (matchesGeminiModel(currentLabel, mode)) {
+            return { ok: true, switched: false, from: currentLabel, to: currentLabel };
+        }
+
+        pickerBtn.click();
+        const menuItems = await new Promise((resolve) => {
+            const end = Date.now() + 2500;
+            const check = () => {
+                const items = Array.from(
+                    document.querySelectorAll(
+                        '[role="menuitem"], [role="menuitemradio"], [role="option"], .mat-mdc-menu-item, bard-mode-switcher-item, button.mode-option'
+                    )
+                ).filter((el) => {
+                    if (!el || !el.isConnected) return false;
+                    const st = window.getComputedStyle(el);
+                    if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) return false;
+                    const r = el.getBoundingClientRect();
+                    return r.width > 0 && r.height > 0;
+                });
+                if (items.length > 0) return resolve(items);
+                if (Date.now() >= end) return resolve([]);
+                setTimeout(check, 80);
+            };
+            check();
+        });
+
+        if (!menuItems.length) {
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+            return { ok: false, fallback: true, reason: 'model menu khula nahi', from: currentLabel };
+        }
+
+        const isDisabledOrQuota = (el, txt) =>
+            Boolean(
+                el.disabled ||
+                el.getAttribute('aria-disabled') === 'true' ||
+                /\b(upgrade|limit\s*reached|quota|reached\s*your\s*limit|unavailable|subscribe)\b/i.test(txt)
+            );
+
+        const primaryRe = mode === 'thinking' ? /\bthinking\b/i : /\bfast\b/i;
+        const secondaryRe = mode === 'thinking' ? /\b(pro|reasoning|deep\s*think)\b/i : /\bflash\b/i;
+
+        const candidates = menuItems.map((el) => ({
+            el,
+            txt: (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim(),
+        }));
+
+        const chosen =
+            candidates.find((c) => primaryRe.test(c.txt) && !isDisabledOrQuota(c.el, c.txt)) ||
+            candidates.find((c) => secondaryRe.test(c.txt) && !isDisabledOrQuota(c.el, c.txt)) ||
+            null;
+
+        if (!chosen) {
+            const blocked = candidates.some((c) => (primaryRe.test(c.txt) || secondaryRe.test(c.txt)) && isDisabledOrQuota(c.el, c.txt));
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+            return {
+                ok: false,
+                fallback: true,
+                reason: blocked ? `${mode} quota/limit hit` : `${mode} option menu me nahi mila`,
+                from: currentLabel,
+            };
+        }
+
+        chosen.el.click();
+        await sleep(600);
+        // Close overlay if still open
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+        await sleep(200);
+        const afterBtn = findModelPickerBtn() || pickerBtn;
+        const afterLabel = (afterBtn.innerText || afterBtn.textContent || '').replace(/\s+/g, ' ').trim();
+        return {
+            ok: true,
+            switched: true,
+            from: currentLabel,
+            to: afterLabel || chosen.txt.slice(0, 24),
+        };
     };
 
     const isGeminiGenerating = () => {
@@ -443,7 +572,7 @@
         return { ok: false, error: 'Gemini response timeout ho gaya.', plainText: lastText };
     };
 
-    const executeGeminiTask = async ({ videoUrl, sessionKey, promptText, uploadTimeoutMs, responseTimeoutMs }, onPhase = null) => {
+    const executeGeminiTask = async ({ videoUrl, sessionKey, promptText, targetModel, uploadTimeoutMs, responseTimeoutMs }, onPhase = null) => {
         if (
             !cachedVideo ||
             cachedVideo.videoUrl !== videoUrl ||
@@ -455,23 +584,33 @@
         cancelRequested = false;
         setKeepAlive(true);
         try {
+            let modelInfo = null;
+            if (targetModel) {
+                if (onPhase) onPhase('switching_model');
+                modelInfo = await ensureGeminiModel(targetModel).catch((e) => ({
+                    ok: false,
+                    fallback: true,
+                    reason: String(e?.message || e),
+                }));
+            }
+
             const prevCount = getResponseNodes().length;
             if (onPhase) onPhase('attaching');
             const attachRes = await attachFileObject(cachedVideo.file);
-            if (!attachRes.ok) return attachRes;
+            if (!attachRes.ok) return { ...attachRes, modelInfo };
 
             if (onPhase) onPhase('uploading');
             const readyRes = await waitForUploadReady(uploadTimeoutMs || 240000);
-            if (!readyRes.ok) return readyRes;
+            if (!readyRes.ok) return { ...readyRes, modelInfo };
 
             if (onPhase) onPhase('prompting');
             const fillRes = await fillPrompt(promptText);
-            if (!fillRes.ok) return fillRes;
+            if (!fillRes.ok) return { ...fillRes, modelInfo };
 
             await sleep(350);
             if (onPhase) onPhase('waiting');
             const resp = await sendAndWaitResponse(prevCount, responseTimeoutMs || 240000);
-            return { ...resp, attachMethod: attachRes.method };
+            return { ...resp, attachMethod: attachRes.method, modelInfo };
         } finally {
             setKeepAlive(false);
         }
